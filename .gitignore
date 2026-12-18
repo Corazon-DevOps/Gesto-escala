@@ -3,3 +3,6 @@ dist
 .env
 .env.local
 *.local
+
+# Fotos geradas: fonte em assets/*.b64, materializadas no build
+public/img/

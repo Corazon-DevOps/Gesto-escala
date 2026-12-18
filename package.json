@@ -1,1 +1,18 @@
-{"dependencies":{"@supabase/supabase-js":"^2.47.0"},"devDependencies":{"typescript":"^5.7.0","vite":"^6.0.0"},"name":"escala-pro","private":true,"scripts":{"build":"tsc --noEmit && vite build","dev":"vite","preview":"vite preview"},"type":"module","version":"1.0.0"}
+{
+  "dependencies": {
+    "@supabase/supabase-js": "^2.47.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  },
+  "name": "escala-pro",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/materializar-assets.mjs && tsc --noEmit && vite build",
+    "dev": "node scripts/materializar-assets.mjs && vite",
+    "preview": "vite preview"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

@@ -1,6 +1,6 @@
 import './style.css';
 import { configurado, supabase } from './supabase';
-import { htmlLanding } from './landing';
+import { ativarLanding, htmlLanding } from './landing';
 import {
   MESES,
   MODELOS,
@@ -55,9 +55,10 @@ function rota(): void {
   } else if (hash === '' || hash === '#/' || hash === '#') {
     repo = null;
     raiz.innerHTML = htmlLanding();
+    ativarLanding();
     window.scrollTo(0, 0);
   } else {
-    if (!raiz.querySelector('.landing')) raiz.innerHTML = htmlLanding();
+    if (!raiz.querySelector('.landing')) { raiz.innerHTML = htmlLanding(); ativarLanding(); }
     document.querySelector(hash)?.scrollIntoView({ behavior: 'smooth' });
   }
 }
