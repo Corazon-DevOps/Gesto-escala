@@ -12,13 +12,24 @@ primeiras lojas). Um produto **Cora DevOps**.
 > Ferramenta de planejamento de escala. Não substitui controle de ponto, folha
 > de pagamento nem orientação trabalhista.
 
-## O que já funciona (MVP)
+## O que já funciona (premium)
 
-- Landing de venda (dor, como funciona, recursos, preço, FAQ) em `#/`
-- App em `#/app` com login Supabase (e-mail + senha) ou **modo demo local**
+- Landing de conversão com mockup fiel do painel em `#/`; rotas diretas
+  `/entrar` e `/cadastro` caem na tela certa (fallback SPA na Vercel)
+- Cadastro completo: nome da empresa, e-mail, senha, CNPJ opcional
+  (máscara + validação) e WhatsApp do RH salvo no perfil para automações
+- **Múltiplas unidades** com seletor, **setores com cobertura mínima** e
+  alerta, **alertas automáticos** (descanso < 11h entre turnos, +6 dias
+  seguidos, domingo sem folga), **feriados nacionais** marcados na grade
+- **Troca de turno registrada**, **banco de horas** por funcionário (saldo
+  lançado + extras estimadas pela carga semanal), **relatório mensal CSV +
+  PDF**, **escala individual no WhatsApp** do funcionário, **duplicar mês
+  anterior**, **histórico de alterações** e **gerente convidado por e-mail**
+  (dono × gerente, sem compartilhar senha)
+- App em `#/app` com login Supabase ou **modo demo local**
   quando o Supabase não está configurado — dados de exemplo, salvos só no
   navegador, com aviso na tela
-- Funcionários: adicionar, editar e apagar (nome + cargo)
+- Funcionários: nome, cargo, setor, WhatsApp, carga semanal e banco de horas
 - Grade mensal funcionário × dia; toque alterna M → T → N → Folga → vazio
 - Modelos rápidos 6x1, 5x2, 12x36 e comercial (equipe toda ou uma pessoa;
   no 6x1 e no 12x36 as folgas saem desencontradas automaticamente)
@@ -56,6 +67,11 @@ Pode usar o **mesmo projeto Supabase do Escala Fácil**: as tabelas têm prefixo
 3. Cole o conteúdo inteiro de
    [`supabase/migrations/20261218000000_escala_pro.sql`](supabase/migrations/20261218000000_escala_pro.sql)
    e clique em **Run** (é idempotente: pode rodar de novo sem quebrar)
+4. Rode também
+   [`supabase/migrations/20261218010000_escala_pro_premium.sql`](supabase/migrations/20261218010000_escala_pro_premium.sql)
+   — colunas premium (CNPJ, WhatsApp RH, cobertura por setor, setor/WhatsApp/
+   carga/banco de horas do funcionário), `pro_historico`, `pro_convites` e
+   RLS com acesso de gerente convidado. Sem ela o app abre no modo básico.
 
 Isso cria:
 
@@ -65,7 +81,9 @@ Isso cria:
 | `pro_funcionarios` | equipe da loja (nome, cargo, ordem) |
 | `pro_escalas` | uma linha por funcionário/mês; `dias` é JSONB `{"1":"M","7":"F"}` |
 
-Todas com **RLS por dono**: cada gerente só lê e altera os próprios dados.
+RLS: dono acessa tudo da unidade; gerente convidado (e-mail em
+`pro_convites`) lê/edita equipe e escala da unidade, sem gerenciar convites
+nem apagar a unidade.
 
 ## Publicar na Vercel
 

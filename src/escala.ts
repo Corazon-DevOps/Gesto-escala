@@ -6,6 +6,12 @@ export type Dias = Record<string, Turno>;
 export interface Empresa {
   id: string;
   nome: string;
+  donoId?: string;
+  cnpj?: string;
+  whatsappRh?: string;
+  /** Cobertura mínima desejada por setor: { "Caixa": 2 } */
+  coberturaMinima?: Record<string, number>;
+  papel?: 'dono' | 'gerente';
 }
 
 export interface Funcionario {
@@ -13,6 +19,25 @@ export interface Funcionario {
   nome: string;
   cargo: string;
   ordem: number;
+  setor?: string;
+  whatsapp?: string;
+  /** Carga semanal contratada (h) — base das horas extras estimadas. */
+  cargaSemanal?: number;
+  /** Saldo de banco de horas lançado pelo gestor (h, pode ser negativo). */
+  bancoHoras?: number;
+}
+
+export interface RegistroHistorico {
+  id: string;
+  tipo: string;
+  descricao: string;
+  criadoEm: string;
+}
+
+export interface Convite {
+  id: string;
+  email: string;
+  papel: string;
 }
 
 export const ROTULO_TURNO: Record<Turno, string> = {
@@ -197,4 +222,229 @@ export function escaparHtml(texto: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+// ---------------------------------------------------------------------------
+// Premium: feriados, regras automáticas, relatório e escala individual.
+// Alertas são de planejamento (descanso/jornada) — não substituem orientação
+// trabalhista nem garantem conformidade legal.
+// ---------------------------------------------------------------------------
+
+function domingoDePascoa(ano: number): Date {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(ano, mes - 1, dia);
+}
+
+function deslocar(data: Date, dias: number): Date {
+  const d = new Date(data); d.setDate(d.getDate() + dias); return d;
+}
+
+/** Feriados nacionais do ano: chave "mes-dia" -> nome. */
+export function feriadosNacionais(ano: number): Map<string, string> {
+  const pascoa = domingoDePascoa(ano);
+  const lista: [Date, string][] = [
+    [new Date(ano, 0, 1), 'Confraternização Universal'],
+    [deslocar(pascoa, -48), 'Carnaval (segunda)'],
+    [deslocar(pascoa, -47), 'Carnaval (terça)'],
+    [deslocar(pascoa, -2), 'Sexta-feira Santa'],
+    [new Date(ano, 3, 21), 'Tiradentes'],
+    [new Date(ano, 4, 1), 'Dia do Trabalhador'],
+    [deslocar(pascoa, 60), 'Corpus Christi'],
+    [new Date(ano, 8, 7), 'Independência'],
+    [new Date(ano, 9, 12), 'Nossa Senhora Aparecida'],
+    [new Date(ano, 10, 2), 'Finados'],
+    [new Date(ano, 10, 15), 'Proclamação da República'],
+    [new Date(ano, 10, 20), 'Consciência Negra'],
+    [new Date(ano, 11, 25), 'Natal'],
+  ];
+  const mapa = new Map<string, string>();
+  for (const [d, nome] of lista) mapa.set(`${d.getMonth() + 1}-${d.getDate()}`, nome);
+  return mapa;
+}
+
+export function feriadoDoDia(ano: number, mes: number, dia: number): string | undefined {
+  return feriadosNacionais(ano).get(`${mes}-${dia}`);
+}
+
+export interface AlertaRegra {
+  nivel: 'critico' | 'atencao';
+  titulo: string;
+  detalhe: string;
+}
+
+// Horários de referência dos turnos para estimar o descanso entre jornadas:
+// M 7h–15h, T 15h–23h, N 19h–7h. Descanso < 11h gera alerta.
+const FIM_TURNO: Record<string, number> = { M: 15, T: 23, N: 31 }; // N termina 7h do dia seguinte
+const INICIO_TURNO: Record<string, number> = { M: 7, T: 15, N: 19 };
+
+export function alertasDeRegras(
+  funcionarios: Funcionario[],
+  escalas: Map<string, Dias>,
+  ano: number,
+  mes: number,
+  coberturaMinima: Record<string, number> = {},
+): AlertaRegra[] {
+  const alertas: AlertaRegra[] = [];
+  const total = diasNoMes(ano, mes);
+  for (const f of funcionarios) {
+    const dias = escalas.get(f.id) ?? {};
+    let seguidos = 0;
+    let maxSeguidos = 0;
+    let domingos = 0;
+    let domingosFolga = 0;
+    for (let dia = 1; dia <= total; dia++) {
+      const t = dias[String(dia)];
+      const anterior = dias[String(dia - 1)];
+      if (t && t !== 'F') {
+        seguidos++; maxSeguidos = Math.max(maxSeguidos, seguidos);
+        if (anterior && anterior !== 'F') {
+          const descanso = 24 + INICIO_TURNO[t] - FIM_TURNO[anterior];
+          if (descanso < 11) {
+            alertas.push({
+              nivel: 'critico',
+              titulo: `${f.nome}: descanso curto`,
+              detalhe: `Dia ${dia - 1} (${ROTULO_TURNO[anterior]}) → dia ${dia} (${ROTULO_TURNO[t]}): ~${descanso}h entre jornadas (referência mínima de 11h).`,
+            });
+          }
+        }
+      } else {
+        seguidos = 0;
+      }
+      if (diaDaSemana(ano, mes, dia) === 0 && t) {
+        domingos++;
+        if (t === 'F') domingosFolga++;
+      }
+    }
+    if (maxSeguidos > 6) {
+      alertas.push({
+        nivel: 'atencao',
+        titulo: `${f.nome}: ${maxSeguidos} dias seguidos`,
+        detalhe: 'Sequência acima de 6 dias sem folga no mês. Confira a folga semanal.',
+      });
+    }
+    if (domingos >= 3 && domingosFolga === 0) {
+      alertas.push({
+        nivel: 'atencao',
+        titulo: `${f.nome}: nenhum domingo de folga`,
+        detalhe: `Trabalha todos os ${domingos} domingos definidos do mês.`,
+      });
+    }
+  }
+  // Cobertura mínima por setor
+  const setores = [...new Set(funcionarios.map((f) => f.setor || 'Geral'))];
+  for (const setor of setores) {
+    const minima = coberturaMinima[setor] ?? 0;
+    if (!minima) continue;
+    const equipe = funcionarios.filter((f) => (f.setor || 'Geral') === setor);
+    const diasAbaixo: number[] = [];
+    for (let dia = 1; dia <= total; dia++) {
+      const trabalhando = equipe.filter((f) => {
+        const t = (escalas.get(f.id) ?? {})[String(dia)];
+        return t && t !== 'F';
+      }).length;
+      if (trabalhando < minima) diasAbaixo.push(dia);
+    }
+    if (diasAbaixo.length) {
+      alertas.push({
+        nivel: 'critico',
+        titulo: `Setor ${setor} abaixo do mínimo`,
+        detalhe: `Mínimo de ${minima} por dia não atingido nos dias ${diasAbaixo.join(', ')}.`,
+      });
+    }
+  }
+  return alertas;
+}
+
+export interface LinhaRelatorio {
+  funcionario: Funcionario;
+  resumo: Resumo;
+  domingosFolga: number;
+  feriadosTrabalhados: number;
+  horasExtrasEstimadas: number;
+  saldoBancoHoras: number;
+}
+
+export function relatorioMensal(
+  funcionarios: Funcionario[],
+  escalas: Map<string, Dias>,
+  ano: number,
+  mes: number,
+): LinhaRelatorio[] {
+  const total = diasNoMes(ano, mes);
+  const feriados = feriadosNacionais(ano);
+  return funcionarios.map((f) => {
+    const dias = escalas.get(f.id) ?? {};
+    const resumo = resumir(dias, ano, mes);
+    let domingosFolga = 0;
+    let feriadosTrabalhados = 0;
+    for (let dia = 1; dia <= total; dia++) {
+      const t = dias[String(dia)];
+      if (!t || t === 'F') {
+        if (t === 'F' && diaDaSemana(ano, mes, dia) === 0) domingosFolga++;
+        continue;
+      }
+      if (feriados.has(`${mes}-${dia}`)) feriadosTrabalhados++;
+    }
+    const carga = f.cargaSemanal ?? 44;
+    const metaMes = Math.round((carga / 7) * total);
+    const extras = Math.max(0, resumo.horas - metaMes);
+    return {
+      funcionario: f,
+      resumo,
+      domingosFolga,
+      feriadosTrabalhados,
+      horasExtrasEstimadas: extras,
+      saldoBancoHoras: (f.bancoHoras ?? 0) + extras,
+    };
+  });
+}
+
+export function relatorioCsv(
+  empresa: Empresa,
+  funcionarios: Funcionario[],
+  escalas: Map<string, Dias>,
+  ano: number,
+  mes: number,
+): string {
+  const cab = ['Empresa', 'Mes', 'Funcionario', 'Cargo', 'Setor', 'Dias trabalhados', 'Folgas',
+    'Domingos trabalhados', 'Domingos de folga', 'Feriados trabalhados', 'Horas estimadas',
+    'Horas extras estimadas', 'Saldo banco de horas (h)', 'Dias sem definir'];
+  const linhas = relatorioMensal(funcionarios, escalas, ano, mes).map((l) => [
+    empresa.nome, `${MESES[mes - 1]}/${ano}`, l.funcionario.nome, l.funcionario.cargo,
+    l.funcionario.setor || 'Geral', l.resumo.trabalhados, l.resumo.folgas,
+    l.resumo.domingosTrabalhados, l.domingosFolga, l.feriadosTrabalhados,
+    l.resumo.horas, l.horasExtrasEstimadas, l.saldoBancoHoras, l.resumo.indefinidos,
+  ]);
+  const esc = (v: unknown) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+  return '\uFEFF' + [cab, ...linhas].map((l) => l.map(esc).join(';')).join('\r\n');
+}
+
+/** Escala individual de um funcionário, pronta para o WhatsApp dele. */
+export function textoIndividual(
+  empresa: Empresa,
+  f: Funcionario,
+  dias: Dias,
+  ano: number,
+  mes: number,
+): string {
+  const r = resumir(dias, ano, mes);
+  const linhas = [
+    `*Sua escala de ${MESES[mes - 1]}/${ano} — ${empresa.nome}*`,
+    `Olá, ${f.nome.split(' ')[0]}! Segue sua escala:`,
+    '',
+  ];
+  (['M', 'T', 'N'] as Turno[]).forEach((t) => {
+    const lista = listaDias(dias, ano, mes, (x) => x === t);
+    if (lista !== '—') linhas.push(`${ROTULO_TURNO[t]}: ${lista}`);
+  });
+  linhas.push(`Folgas: ${listaDias(dias, ano, mes, (x) => x === 'F')}`);
+  linhas.push('', `Total: ${r.trabalhados} dias de trabalho · ${r.folgas} folgas · ${r.horas}h estimadas`);
+  linhas.push('Qualquer troca, fale com a gerência antes. Obrigado!');
+  return linhas.join('\n');
 }

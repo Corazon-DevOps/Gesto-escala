@@ -1,1 +1,1 @@
-{"buildCommand":"npm run build","framework":"vite","outputDirectory":"dist"}
+{"buildCommand":"npm run build","framework":"vite","outputDirectory":"dist","rewrites":[{"destination":"/index.html","source":"/((?!assets/|img/|icons/|favicon\\.svg$|manifest\\.webmanifest$|sw\\.js$).*)"}]}

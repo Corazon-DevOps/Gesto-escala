@@ -4,6 +4,11 @@ import { ativarLanding, htmlLanding } from './landing';
 import { marcaHtml } from './logo';
 import {
   MESES,
+  alertasDeRegras,
+  feriadoDoDia,
+  relatorioCsv,
+  relatorioMensal,
+  textoIndividual,
   MODELOS,
   ROTULO_TURNO,
   SEMANA_CURTA,
@@ -19,10 +24,12 @@ import {
   type Dias,
   type Empresa,
   type Funcionario,
+  type Convite,
   type Modelo,
+  type RegistroHistorico,
   type Turno,
 } from './escala';
-import { RepositorioDemo, RepositorioSupabase, type Repositorio } from './dados';
+import { RepositorioDemo, RepositorioSupabase, type DadosEmpresa, type Repositorio } from './dados';
 
 const raiz = document.querySelector<HTMLDivElement>('#app') as HTMLDivElement;
 
@@ -30,6 +37,11 @@ const hoje = new Date();
 let repo: Repositorio | null = null;
 let emailLogado = '';
 let empresa: Empresa = { id: '', nome: 'Minha loja' };
+let empresas: Empresa[] = [];
+let historico: RegistroHistorico[] = [];
+let convites: Convite[] = [];
+let selecaoTrocaA = '';
+let selecaoTrocaB = '';
 let funcionarios: Funcionario[] = [];
 let escalas = new Map<string, Dias>();
 let ano = hoje.getFullYear();
@@ -72,6 +84,15 @@ function rota(): void {
   }
 }
 
+// Links diretos /entrar e /cadastro (favorito, compartilhamento): o fallback
+// de SPA da Vercel entrega este HTML, e aqui caímos já na tela certa do app.
+let modoLoginInicial: 'entrar' | 'cadastrar' = 'entrar';
+const caminhoInicial = window.location.pathname.replace(/\/+$/, '');
+if (caminhoInicial === '/entrar' || caminhoInicial === '/cadastro') {
+  modoLoginInicial = caminhoInicial === '/cadastro' ? 'cadastrar' : 'entrar';
+  window.history.replaceState(null, '', '/#/app');
+}
+
 window.addEventListener('hashchange', rota);
 rota();
 
@@ -97,7 +118,16 @@ async function abrirApp(forcarDemo = false): Promise<void> {
   const { data } = await supabase.auth.getSession();
   if (data.session?.user) {
     emailLogado = data.session.user.email ?? '';
-    repo = new RepositorioSupabase(data.session.user.id);
+    const meta = data.session.user.user_metadata ?? {};
+    let pendente: DadosEmpresa | null = null;
+    try {
+      const bruto = localStorage.getItem('escala-pro-cadastro-pendente');
+      if (bruto) pendente = JSON.parse(bruto) as DadosEmpresa;
+    } catch { pendente = null; }
+    const perfil: DadosEmpresa | null = meta.empresa_nome
+      ? { nome: String(meta.empresa_nome), cnpj: String(meta.cnpj ?? ''), whatsappRh: String(meta.whatsapp_rh ?? '') }
+      : pendente;
+    repo = new RepositorioSupabase(data.session.user.id, perfil);
     try {
       await carregarMes();
       renderApp();
@@ -105,7 +135,7 @@ async function abrirApp(forcarDemo = false): Promise<void> {
       renderErro(erro);
     }
   } else {
-    renderLogin();
+    renderLogin('', modoLoginInicial);
   }
 }
 
@@ -124,23 +154,73 @@ function renderErro(erro: unknown): void {
   raiz.querySelector('#tentar-demo')?.addEventListener('click', () => void abrirApp(true));
 }
 
+// Máscaras e validação leve do cadastro (CNPJ opcional, WhatsApp do RH).
+function mascaraCnpj(valor: string): string {
+  const d = valor.replace(/\D/g, '').slice(0, 14);
+  return d
+    .replace(/^(\d{2})(\d)/, '$1.$2')
+    .replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3')
+    .replace(/\.(\d{3})(\d)/, '.$1/$2')
+    .replace(/(\d{4})(\d)/, '$1-$2');
+}
+
+function cnpjValido(valor: string): boolean {
+  const d = valor.replace(/\D/g, '');
+  if (!d) return true; // opcional
+  if (d.length !== 14 || /^(\d)\1+$/.test(d)) return false;
+  const digito = (base: string, pesos: number[]): number => {
+    const soma = base.split('').reduce((a, n, i) => a + Number(n) * pesos[i], 0);
+    const resto = soma % 11;
+    return resto < 2 ? 0 : 11 - resto;
+  };
+  const p1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const p2 = [6, ...p1];
+  return digito(d.slice(0, 12), p1) === Number(d[12])
+    && digito(d.slice(0, 13), p2) === Number(d[13]);
+}
+
+function mascaraWhatsapp(valor: string): string {
+  const d = valor.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '').slice(0, 11);
+  if (d.length <= 2) return d ? `(${d}` : '';
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
 function renderLogin(mensagem = '', modo: 'entrar' | 'cadastrar' = 'entrar'): void {
+  const cadastro = modo === 'cadastrar';
   raiz.innerHTML = `
   <main class="tela-simples">
-    <div class="cartao-login">
+    <div class="cartao-login ${cadastro ? 'cartao-cadastro' : ''}">
       <a class="marca" href="#/">${marcaHtml()}</a>
-      <h1>${modo === 'entrar' ? 'Entrar na sua loja' : 'Criar conta da sua loja'}</h1>
-      <p class="login-sub">${modo === 'entrar' ? 'Acesse a escala da sua equipe de qualquer aparelho.' : 'Conta gratuita no piloto. Você monta a primeira escala em minutos.'}</p>
+      <p class="login-selo">${cadastro ? 'Piloto fundador · grátis para começar' : 'Área do gestor'}</p>
+      <h1>${cadastro ? 'Crie a conta da sua empresa' : 'Entrar na sua loja'}</h1>
+      <p class="login-sub">${cadastro
+        ? 'Em menos de um minuto sua equipe ganha escala profissional: alertas, banco de horas e relatório do mês.'
+        : 'Acesse a escala da sua equipe de qualquer aparelho.'}</p>
       ${mensagem ? `<p class="aviso" role="alert">${escaparHtml(mensagem)}</p>` : ''}
       <form id="form-login">
+        ${cadastro ? `
+        <label>Nome da empresa
+          <input type="text" name="empresa" required maxlength="80" autocomplete="organization" placeholder="Ex.: Mercado Boa Praça" />
+        </label>
+        <div class="form-dupla">
+          <label>CNPJ <small>(opcional)</small>
+            <input type="text" name="cnpj" inputmode="numeric" autocomplete="off" placeholder="00.000.000/0001-00" />
+          </label>
+          <label>WhatsApp do RH
+            <input type="tel" name="whatsapp" required inputmode="tel" autocomplete="tel" placeholder="(21) 99999-9999" />
+          </label>
+        </div>
+        <p class="login-nota login-nota-esquerda">O WhatsApp do RH fica salvo no perfil da empresa para automações futuras (avisos de escala e troca de turno). Nada é enviado sem você pedir.</p>` : ''}
         <label>E-mail<input type="email" name="email" required autocomplete="email" placeholder="voce@sualoja.com.br" /></label>
-        <label>Senha<input type="password" name="senha" required minlength="6" autocomplete="${modo === 'entrar' ? 'current-password' : 'new-password'}" placeholder="Mínimo de 6 caracteres" /></label>
-        <button class="botao botao-primario botao-largo" type="submit">${modo === 'entrar' ? 'Entrar' : 'Criar conta e começar'}</button>
+        <label>Senha<input type="password" name="senha" required minlength="6" autocomplete="${cadastro ? 'new-password' : 'current-password'}" placeholder="Mínimo de 6 caracteres" /></label>
+        <button class="botao botao-primario botao-largo" type="submit">${cadastro ? 'Criar conta e montar minha escala' : 'Entrar'}</button>
       </form>
       <p class="login-nota">
-        ${modo === 'entrar'
-          ? 'Ainda não tem conta? <button class="link-botao" id="trocar-modo">Criar conta grátis</button>'
-          : 'Já tem conta? <button class="link-botao" id="trocar-modo">Entrar</button>'}
+        ${cadastro
+          ? 'Já tem conta? <button class="link-botao" id="trocar-modo">Entrar</button>'
+          : 'Ainda não tem conta? <button class="link-botao" id="trocar-modo">Criar conta grátis</button>'}
       </p>
       <div class="divisor"><span>ou</span></div>
       <button class="botao botao-claro botao-largo" id="entrar-demo">Experimentar sem conta (demo)</button>
@@ -149,9 +229,13 @@ function renderLogin(mensagem = '', modo: 'entrar' | 'cadastrar' = 'entrar'): vo
   </main>`;
 
   raiz.querySelector('#trocar-modo')?.addEventListener('click', () =>
-    renderLogin('', modo === 'entrar' ? 'cadastrar' : 'entrar'),
+    renderLogin('', cadastro ? 'entrar' : 'cadastrar'),
   );
   raiz.querySelector('#entrar-demo')?.addEventListener('click', () => void abrirApp(true));
+  const campoCnpj = raiz.querySelector<HTMLInputElement>('input[name=cnpj]');
+  campoCnpj?.addEventListener('input', () => { campoCnpj.value = mascaraCnpj(campoCnpj.value); });
+  const campoWhats = raiz.querySelector<HTMLInputElement>('input[name=whatsapp]');
+  campoWhats?.addEventListener('input', () => { campoWhats.value = mascaraWhatsapp(campoWhats.value); });
   raiz.querySelector<HTMLFormElement>('#form-login')?.addEventListener('submit', (evento) => {
     evento.preventDefault();
     void enviarLogin(evento.currentTarget as HTMLFormElement, modo);
@@ -163,15 +247,35 @@ async function enviarLogin(form: HTMLFormElement, modo: 'entrar' | 'cadastrar'):
   const dados = new FormData(form);
   const email = String(dados.get('email') ?? '').trim();
   const senha = String(dados.get('senha') ?? '');
+  const perfil: DadosEmpresa = {
+    nome: String(dados.get('empresa') ?? '').trim(),
+    cnpj: mascaraCnpj(String(dados.get('cnpj') ?? '')),
+    whatsappRh: mascaraWhatsapp(String(dados.get('whatsapp') ?? '')),
+  };
+  if (modo === 'cadastrar') {
+    if (!perfil.nome) { renderLogin('Informe o nome da empresa para criar a conta.', modo); return; }
+    if (!cnpjValido(perfil.cnpj)) { renderLogin('Esse CNPJ parece inválido. Confira os números ou deixe o campo vazio.', modo); return; }
+    if (perfil.whatsappRh.replace(/\D/g, '').length < 10) {
+      renderLogin('Informe o WhatsApp do RH com DDD, ex.: (21) 99999-9999.', modo);
+      return;
+    }
+  }
   const botao = form.querySelector('button[type=submit]') as HTMLButtonElement;
   botao.disabled = true;
   botao.textContent = 'Aguarde…';
   try {
     if (modo === 'cadastrar') {
-      const { data, error } = await supabase.auth.signUp({ email, password: senha });
+      try { localStorage.setItem('escala-pro-cadastro-pendente', JSON.stringify(perfil)); } catch { /* segue */ }
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password: senha,
+        options: {
+          data: { empresa_nome: perfil.nome, cnpj: perfil.cnpj, whatsapp_rh: perfil.whatsappRh },
+        },
+      });
       if (error) throw error;
       if (!data.session) {
-        renderLogin('Conta criada! Confirme o e-mail que enviamos e depois entre por aqui.', 'entrar');
+        renderLogin('Conta criada! Confirme o e-mail que enviamos e depois entre por aqui — os dados da empresa já ficaram guardados.', 'entrar');
         return;
       }
     } else {
@@ -179,6 +283,7 @@ async function enviarLogin(form: HTMLFormElement, modo: 'entrar' | 'cadastrar'):
       if (error) throw error;
     }
     repo = null;
+    empresa = { id: '', nome: 'Minha loja' };
     await abrirApp();
   } catch (erro) {
     const bruto = erro instanceof Error ? erro.message : String(erro);
@@ -193,10 +298,21 @@ async function enviarLogin(form: HTMLFormElement, modo: 'entrar' | 'cadastrar'):
 
 async function carregarMes(): Promise<void> {
   if (!repo) return;
-  const estado = await repo.carregar(ano, mes);
+  const estado = await repo.carregar(ano, mes, empresa.id || undefined);
+  empresas = estado.empresas;
   empresa = estado.empresa;
   funcionarios = estado.funcionarios;
   escalas = estado.escalas;
+  historico = estado.historico;
+  convites = estado.convites;
+}
+
+async function registrar(tipo: string, descricao: string): Promise<void> {
+  if (!repo || !empresa.id) return;
+  historico = [{
+    id: `local-${Date.now()}`, tipo, descricao, criadoEm: new Date().toISOString(),
+  }, ...historico].slice(0, 30);
+  try { await repo.registrar(empresa.id, tipo, descricao); } catch { /* histórico é apoio */ }
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +567,145 @@ function animarContadores(): void {
   painelAnimadoChave = chave;
 }
 
+
+// ---------------------------------------------------------------------------
+// Premium: unidades, alertas de regras, ferramentas e histórico.
+// ---------------------------------------------------------------------------
+
+function opcoesUnidade(): OpcaoDropdown[] {
+  return empresas.map((e) => ({
+    valor: e.id,
+    titulo: e.nome,
+    descricao: e.papel === 'gerente' ? 'Você é gerente convidado nesta unidade' : 'Unidade da sua empresa',
+    selo: e.id === empresa.id ? 'atual' : undefined,
+  }));
+}
+
+function opcoesFuncionario(descricao: string): OpcaoDropdown[] {
+  return funcionarios.map((f) => ({
+    valor: f.id,
+    titulo: f.nome,
+    descricao: `${descricao}${f.setor ? ` · ${f.setor}` : ''}${f.cargo ? ` · ${f.cargo}` : ''}`,
+  }));
+}
+
+function alertasHtml(): string {
+  if (!funcionarios.length) return '';
+  const alertas = alertasDeRegras(funcionarios, escalas, ano, mes, empresa.coberturaMinima ?? {});
+  const itens = alertas.slice(0, 12).map((a) => `
+    <li class="regra-alerta regra-${a.nivel}">
+      <strong>${a.nivel === 'critico' ? '🔴' : '🟠'} ${escaparHtml(a.titulo)}</strong>
+      <span>${escaparHtml(a.detalhe)}</span>
+    </li>`).join('');
+  return `
+  <section class="painel painel-regras nao-imprimir" aria-label="Alertas automáticos da escala">
+    <div class="painel-cabecalho">
+      <h2>Alertas automáticos</h2>
+      <span class="selo selo-premium">Premium</span>
+    </div>
+    ${alertas.length
+      ? `<ul class="regras-lista">${itens}</ul>${alertas.length > 12 ? `<p class="painel-dica">E mais ${alertas.length - 12} alerta(s) no mês.</p>` : ''}`
+      : '<p class="painel-ok">✓ Nenhum alerta: descanso entre turnos, sequências, domingos e cobertura por setor dentro do esperado.</p>'}
+    <p class="painel-dica">Conferência de planejamento (descanso de 11h entre jornadas, máximo de 6 dias seguidos, domingo de folga e cobertura mínima por setor). Não substitui orientação trabalhista.</p>
+  </section>`;
+}
+
+function premiumHtml(): string {
+  const setores = [...new Set(funcionarios.map((f) => f.setor || 'Geral'))].sort();
+  const coberturaInputs = setores.map((setor) => `
+    <label class="cobertura-campo">${escaparHtml(setor)}
+      <input type="number" min="0" max="50" step="1" name="cob-${escaparHtml(setor)}"
+        value="${empresa.coberturaMinima?.[setor] ?? 0}" aria-label="Cobertura mínima do setor ${escaparHtml(setor)}" />
+    </label>`).join('');
+  const convitesHtml = convites.length
+    ? `<ul class="convites-lista">${convites.map((c) => `
+        <li><span>${escaparHtml(c.email)} <small>· gerente</small></span>
+        <button type="button" class="link-botao" data-remover-convite="${c.id}">remover</button></li>`).join('')}</ul>`
+    : '<p class="painel-dica">Nenhum gerente convidado ainda. Convide pelo e-mail: a pessoa cria a conta com esse e-mail e passa a ver esta unidade.</p>';
+  const historicoHtml = historico.length
+    ? `<ul class="historico-lista">${historico.slice(0, 10).map((h) => `
+        <li><span>${escaparHtml(h.descricao)}</span>
+        <small>${new Date(h.criadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small></li>`).join('')}</ul>`
+    : '<p class="painel-dica">As alterações importantes (modelo aplicado, troca, duplicação) aparecem aqui.</p>';
+
+  if (!selecaoTrocaA && funcionarios[0]) selecaoTrocaA = funcionarios[0].id;
+  if (!selecaoTrocaB && funcionarios[1]) selecaoTrocaB = funcionarios[1].id;
+
+  return `
+  <section class="painel painel-premium nao-imprimir" aria-label="Ferramentas premium">
+    <div class="painel-cabecalho">
+      <h2>Ferramentas do gestor</h2>
+      <span class="selo selo-premium">Premium</span>
+    </div>
+
+    <div class="premium-grade">
+      <div class="premium-bloco">
+        <h3>Relatório e mês seguinte</h3>
+        <p>Relatório mensal com horas, folgas, domingos, feriados, extras estimadas e banco de horas.</p>
+        <div class="premium-acoes">
+          <button type="button" class="botao botao-primario botao-pequeno" id="baixar-csv">Baixar relatório CSV</button>
+          <button type="button" class="botao botao-claro botao-pequeno" id="imprimir-relatorio">Imprimir / PDF</button>
+          <button type="button" class="botao botao-claro botao-pequeno" id="duplicar-mes">Duplicar mês anterior</button>
+        </div>
+      </div>
+
+      <div class="premium-bloco">
+        <h3>Troca de turno registrada</h3>
+        <p>Troca os turnos de duas pessoas num dia e deixa registrado no histórico.</p>
+        ${funcionarios.length >= 2 ? `
+        <div class="troca-grade">
+          ${dropdownHtml('troca-a', 'Funcionário A', selecaoTrocaA, opcoesFuncionario('Sai do turno dele'))}
+          ${dropdownHtml('troca-b', 'Funcionário B', selecaoTrocaB, opcoesFuncionario('Recebe o turno'))}
+          <label class="campo-dia-troca">Dia do mês
+            <input type="number" id="troca-dia" min="1" max="${diasNoMes(ano, mes)}" value="${ano === hoje.getFullYear() && mes === hoje.getMonth() + 1 ? hoje.getDate() : 1}" />
+          </label>
+        </div>
+        <button type="button" class="botao botao-primario botao-pequeno" id="registrar-troca">Registrar troca</button>`
+        : '<p class="painel-dica">Cadastre pelo menos 2 funcionários para registrar trocas.</p>'}
+      </div>
+
+      <div class="premium-bloco">
+        <h3>Cobertura mínima por setor</h3>
+        <p>Quantas pessoas cada setor precisa por dia. Abaixo disso, o alerta acende.</p>
+        ${setores.length ? `<form id="form-cobertura" class="cobertura-grade">${coberturaInputs}
+          <button type="submit" class="botao botao-primario botao-pequeno">Salvar mínimos</button></form>`
+        : '<p class="painel-dica">Cadastre funcionários com setor para definir os mínimos.</p>'}
+      </div>
+
+      <div class="premium-bloco">
+        <h3>Unidades e perfil da empresa</h3>
+        <p>${empresas.length} unidade(s) · ${empresa.papel === 'gerente' ? 'você é gerente convidado aqui' : 'você é o dono'}.</p>
+        <form id="form-perfil-empresa" class="perfil-grade">
+          <label>Nome da unidade<input name="nome" required maxlength="80" value="${escaparHtml(empresa.nome)}" /></label>
+          <label>CNPJ <small>(opcional)</small><input name="cnpj" inputmode="numeric" placeholder="00.000.000/0001-00" value="${escaparHtml(empresa.cnpj ?? '')}" /></label>
+          <label>WhatsApp do RH<input name="whatsapp" inputmode="tel" placeholder="(21) 99999-9999" value="${escaparHtml(empresa.whatsappRh ?? '')}" /></label>
+          <button type="submit" class="botao botao-claro botao-pequeno">Salvar perfil</button>
+        </form>
+        <form id="form-nova-unidade" class="nova-unidade">
+          <label>Nova unidade<input name="nome" required maxlength="80" placeholder="Ex.: Filial Centro" /></label>
+          <button type="submit" class="botao botao-primario botao-pequeno">+ Adicionar unidade</button>
+        </form>
+      </div>
+
+      <div class="premium-bloco">
+        <h3>Gerente convidado</h3>
+        <p>Quem gerencia com você, sem compartilhar sua senha.</p>
+        ${empresa.papel === 'gerente'
+          ? '<p class="painel-dica">Só o dono da unidade gerencia convites.</p>'
+          : `<form id="form-convite" class="convite-linha">
+              <label>E-mail do gerente<input type="email" name="email" required placeholder="gerente@sualoja.com.br" /></label>
+              <button type="submit" class="botao botao-primario botao-pequeno">Convidar</button>
+            </form>${convitesHtml}`}
+      </div>
+
+      <div class="premium-bloco">
+        <h3>Histórico de alterações</h3>
+        ${historicoHtml}
+      </div>
+    </div>
+  </section>`;
+}
+
 function renderApp(): void {
   // Preserva rolagem da página e da grade: tocar numa célula não pode
   // jogar o gerente de volta para o dia 1.
@@ -464,10 +719,11 @@ function renderApp(): void {
   const cabecalhoDias = dias
     .map((dia) => {
       const semana = diaDaSemana(ano, mes, dia);
-      const classes = ['dia-cab', semana === 0 ? 'domingo' : '', ehMesAtual && dia === hoje.getDate() ? 'hoje' : '']
+      const feriado = feriadoDoDia(ano, mes, dia);
+      const classes = ['dia-cab', semana === 0 ? 'domingo' : '', ehMesAtual && dia === hoje.getDate() ? 'hoje' : '', feriado ? 'feriado' : '']
         .filter(Boolean)
         .join(' ');
-      return `<th class="${classes}"><span>${dia}</span><small>${SEMANA_CURTA[semana]}</small></th>`;
+      return `<th class="${classes}" ${feriado ? `title="Feriado nacional: ${escaparHtml(feriado)}"` : ''}><span>${dia}${feriado ? '<i class="feriado-ponto" aria-hidden="true"></i>' : ''}</span><small>${SEMANA_CURTA[semana]}</small></th>`;
     })
     .join('');
 
@@ -498,13 +754,17 @@ function renderApp(): void {
     .map((dia) => `<td class="${cob[dia - 1] === 0 ? 'cobertura-zero' : ''}">${cob[dia - 1]}</td>`)
     .join('');
 
-  const linhasResumo = funcionarios
-    .map((f) => {
-      const r = resumir(escalas.get(f.id) ?? {}, ano, mes);
+  const linhasResumo = relatorioMensal(funcionarios, escalas, ano, mes)
+    .map((l) => {
+      const f = l.funcionario;
+      const r = l.resumo;
       return `<tr>
-        <td class="resumo-nome">${escaparHtml(f.nome)}${f.cargo ? `<small>${escaparHtml(f.cargo)}</small>` : ''}</td>
+        <td class="resumo-nome">${escaparHtml(f.nome)}<small>${escaparHtml([f.cargo, f.setor].filter(Boolean).join(' · '))}</small></td>
         <td>${r.trabalhados}</td><td>${r.folgas}</td><td>${r.domingosTrabalhados}</td>
-        <td>${r.horas}h</td><td>${r.indefinidos || '—'}</td></tr>`;
+        <td>${l.feriadosTrabalhados || '—'}</td>
+        <td>${r.horas}h</td><td>${l.horasExtrasEstimadas ? `+${l.horasExtrasEstimadas}h` : '—'}</td>
+        <td class="${l.saldoBancoHoras < 0 ? 'saldo-negativo' : ''}">${l.saldoBancoHoras > 0 ? '+' : ''}${l.saldoBancoHoras}h</td>
+        <td>${r.indefinidos || '—'}</td></tr>`;
     })
     .join('');
 
@@ -515,6 +775,7 @@ function renderApp(): void {
     <header class="app-topo nao-imprimir">
       <a class="marca" href="#/">${marcaHtml()}</a>
       <div class="app-topo-acoes">
+        ${empresas.length > 1 ? `<div class="seletor-unidade">${dropdownHtml('unidade', 'Unidade', empresa.id, opcoesUnidade())}</div>` : ''}
         ${repo?.demo
           ? '<span class="selo selo-demo">Modo demo</span>'
           : `<span class="selo">${escaparHtml(emailLogado)}</span><button class="botao botao-claro botao-pequeno" id="sair">Sair</button>`}
@@ -539,6 +800,7 @@ function renderApp(): void {
       </div>
 
       ${painelGestorHtml(cob, ehMesAtual)}
+      ${alertasHtml()}
 
       <section class="painel nao-imprimir" id="painel-montar" aria-label="Montar a escala">
         <div class="painel-linha painel-dropdowns">
@@ -560,16 +822,22 @@ function renderApp(): void {
               <tbody>${linhas}</tbody>
               <tfoot><tr><th class="col-nome">Trabalhando</th>${linhaCobertura}</tr></tfoot>
             </table></div>
-            <p class="legenda"><i class="ponto ponto-m"></i> M manhã <i class="ponto ponto-t"></i> T tarde <i class="ponto ponto-n"></i> N noite <i class="ponto ponto-f"></i> F folga · A linha “Trabalhando” mostra a cobertura de cada dia.</p>`}
+            <p class="legenda"><i class="ponto ponto-m"></i> M manhã <i class="ponto ponto-t"></i> T tarde <i class="ponto ponto-n"></i> N noite <i class="ponto ponto-f"></i> F folga · <i class="ponto ponto-feriado"></i> feriado nacional · A linha “Trabalhando” mostra a cobertura de cada dia.</p>`}
       </section>
 
       <section class="painel nao-imprimir" id="secao-equipe" aria-label="Equipe">
         <h2>${editandoId ? 'Editar funcionário' : 'Adicionar à equipe'}</h2>
-        <form id="form-funcionario" class="painel-linha">
+        <form id="form-funcionario" class="form-funcionario">
           <label>Nome<input name="nome" required maxlength="60" placeholder="Ex.: Maria Silva" /></label>
           <label>Cargo<input name="cargo" maxlength="40" placeholder="Ex.: Caixa" /></label>
-          <button class="botao botao-primario" type="submit">${editandoId ? 'Salvar alterações' : 'Adicionar'}</button>
-          ${editandoId ? '<button class="botao botao-claro" type="button" id="cancelar-edicao">Cancelar</button>' : ''}
+          <label>Setor<input name="setor" maxlength="40" placeholder="Ex.: Frente de loja" /></label>
+          <label>WhatsApp do funcionário<input name="whatsapp" inputmode="tel" placeholder="(21) 99999-9999" /></label>
+          <label>Carga semanal (h)<input name="carga" type="number" min="1" max="60" step="1" value="44" /></label>
+          <label>Banco de horas (h)<input name="banco" type="number" min="-200" max="200" step="0.5" value="0" /></label>
+          <div class="form-funcionario-acoes">
+            <button class="botao botao-primario" type="submit">${editandoId ? 'Salvar alterações' : 'Adicionar'}</button>
+            ${editandoId ? '<button class="botao botao-claro" type="button" id="cancelar-edicao">Cancelar</button>' : ''}
+          </div>
         </form>
       </section>
 
@@ -577,11 +845,13 @@ function renderApp(): void {
       <section class="resumo" aria-label="Resumo do mês por funcionário">
         <h2>Resumo de ${MESES[mes - 1]}</h2>
         <div class="grade-scroll"><table class="tabela-resumo">
-          <thead><tr><th>Funcionário</th><th>Dias de trabalho</th><th>Folgas</th><th>Domingos trabalhados</th><th>Horas estimadas</th><th>Sem definir</th></tr></thead>
+          <thead><tr><th>Funcionário</th><th>Dias</th><th>Folgas</th><th>Domingos</th><th>Feriados</th><th>Horas</th><th>Extras est.</th><th>Banco de horas</th><th>Sem definir</th></tr></thead>
           <tbody>${linhasResumo}</tbody>
         </table></div>
-        <p class="painel-dica">Horas estimadas: manhã/tarde = 8h, noite = 12h. É uma referência de planejamento, não controle de ponto.</p>
+        <p class="painel-dica">Horas estimadas: manhã/tarde = 8h, noite = 12h. Extras estimadas = horas acima da carga semanal contratada no mês; banco de horas = saldo lançado + extras. Referência de planejamento, não controle de ponto.</p>
       </section>
+
+      ${premiumHtml()}
 
       <section class="acoes-compartilhar nao-imprimir" aria-label="Compartilhar a escala">
         <button class="botao botao-whatsapp" id="enviar-whatsapp">Enviar no WhatsApp</button>
@@ -598,6 +868,7 @@ function renderApp(): void {
     <div class="menu-fundo nao-imprimir" id="menu-fundo">
       <div class="menu-folha" role="dialog" aria-modal="true" aria-label="Opções de ${escaparHtml(funcMenu.nome)}">
         <p class="menu-titulo">${escaparHtml(funcMenu.nome)}${funcMenu.cargo ? `<small>${escaparHtml(funcMenu.cargo)}</small>` : ''}</p>
+        <button type="button" class="botao botao-whatsapp botao-largo" data-individual="${funcMenu.id}">Enviar escala individual no WhatsApp</button>
         <button type="button" class="botao botao-claro botao-largo" data-editar="${funcMenu.id}">Editar funcionário</button>
         <button type="button" class="botao botao-perigo botao-largo" data-apagar="${funcMenu.id}">Apagar funcionário</button>
         <button type="button" class="botao botao-largo menu-cancelar" id="menu-cancelar">Cancelar</button>
@@ -701,6 +972,18 @@ function ligarDropdowns(): void {
       if (id === 'modelo') selecaoModelo = valor as Modelo;
       else if (id === 'turno-base') selecaoTurno = valor as Exclude<Turno, 'F'>;
       else if (id === 'alvo') selecaoAlvo = valor;
+      else if (id === 'troca-a') selecaoTrocaA = valor;
+      else if (id === 'troca-b') selecaoTrocaB = valor;
+      else if (id === 'unidade') {
+        const destino = empresas.find((e) => e.id === valor);
+        dropdownAberto = null;
+        if (destino && destino.id !== empresa.id) {
+          empresa = destino;
+          editandoId = null;
+          void carregarMes().then(renderApp);
+          return;
+        }
+      }
       fecharDropdown();
     });
     opcao.addEventListener('keydown', (evento) => {
@@ -749,7 +1032,7 @@ function ligarEventosApp(): void {
   inputEmpresa?.addEventListener('change', () => {
     const nome = inputEmpresa.value.trim() || 'Minha loja';
     empresa.nome = nome;
-    void repo?.salvarNomeEmpresa(empresa.id, nome).catch(() => undefined);
+    void repo?.salvarEmpresa(empresa.id, { nome, cnpj: empresa.cnpj ?? '', whatsappRh: empresa.whatsappRh ?? '' }).catch(() => undefined);
     renderApp();
   });
 
@@ -777,6 +1060,7 @@ function ligarEventosApp(): void {
       escalas.set(f.id, aplicarModelo(modelo, turno, ano, mes, indice));
       salvarEscalaDebounced(f.id);
     });
+    void registrar('modelo', `Modelo ${modelo} aplicado em ${nomeAlvo} (${MESES[mes - 1]}/${ano}).`);
     renderApp();
   });
 
@@ -787,6 +1071,7 @@ function ligarEventosApp(): void {
       escalas.set(f.id, copiarSemana(escalas.get(f.id) ?? {}, ano, mes));
       salvarEscalaDebounced(f.id);
     });
+    void registrar('semana', `Primeira semana copiada para o mês de ${MESES[mes - 1]}/${ano}.`);
     renderApp();
   });
 
@@ -828,6 +1113,10 @@ function ligarEventosApp(): void {
       if (form) {
         (form.elements.namedItem('nome') as HTMLInputElement).value = f.nome;
         (form.elements.namedItem('cargo') as HTMLInputElement).value = f.cargo;
+        (form.elements.namedItem('setor') as HTMLInputElement).value = f.setor ?? '';
+        (form.elements.namedItem('whatsapp') as HTMLInputElement).value = f.whatsapp ?? '';
+        (form.elements.namedItem('carga') as HTMLInputElement).value = String(f.cargaSemanal ?? 44);
+        (form.elements.namedItem('banco') as HTMLInputElement).value = String(f.bancoHoras ?? 0);
         form.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     });
@@ -839,6 +1128,7 @@ function ligarEventosApp(): void {
       if (!f || !repo) return;
       if (!window.confirm(`Apagar ${f.nome} e toda a escala dele(a)? Não dá para desfazer.`)) return;
       menuFuncId = null;
+      void registrar('equipe', `Funcionário removido: ${f.nome}.`);
       void repo.apagarFuncionario(f.id).then(async () => {
         if (editandoId === f.id) editandoId = null;
         await carregarMes();
@@ -857,19 +1147,195 @@ function ligarEventosApp(): void {
     if (!repo) return;
     const form = evento.currentTarget as HTMLFormElement;
     const dados = new FormData(form);
-    const nome = String(dados.get('nome') ?? '').trim();
-    const cargo = String(dados.get('cargo') ?? '').trim();
-    if (!nome) return;
+    const dadosFunc = {
+      nome: String(dados.get('nome') ?? '').trim(),
+      cargo: String(dados.get('cargo') ?? '').trim(),
+      setor: String(dados.get('setor') ?? '').trim() || 'Geral',
+      whatsapp: mascaraWhatsapp(String(dados.get('whatsapp') ?? '')),
+      cargaSemanal: Math.min(60, Math.max(1, Number(dados.get('carga') ?? 44) || 44)),
+      bancoHoras: Number(dados.get('banco') ?? 0) || 0,
+    };
+    if (!dadosFunc.nome) return;
+    const eraEdicao = Boolean(editandoId);
     const acao = editandoId
-      ? repo.atualizarFuncionario(editandoId, nome, cargo)
-      : repo.criarFuncionario(empresa.id, nome, cargo, funcionarios.length).then(() => undefined);
+      ? repo.atualizarFuncionario(editandoId, dadosFunc)
+      : repo.criarFuncionario(empresa.id, dadosFunc, funcionarios.length).then(() => undefined);
     void acao
       .then(async () => {
+        void registrar('equipe', eraEdicao
+          ? `Funcionário atualizado: ${dadosFunc.nome}.`
+          : `Funcionário adicionado: ${dadosFunc.nome} (${dadosFunc.setor}).`);
         editandoId = null;
         await carregarMes();
         renderApp();
       })
       .catch((erro: unknown) => window.alert(`Não consegui salvar: ${erro instanceof Error ? erro.message : String(erro)}`));
+  });
+
+
+  // --- Premium ---
+  raiz.querySelectorAll<HTMLButtonElement>('[data-individual]').forEach((botao) => {
+    botao.addEventListener('click', () => {
+      const f = funcionarios.find((x) => x.id === botao.dataset.individual);
+      if (!f) return;
+      menuFuncId = null;
+      const texto = textoIndividual(empresa, f, escalas.get(f.id) ?? {}, ano, mes);
+      const numero = (f.whatsapp ?? '').replace(/\D/g, '');
+      const destino = numero.length >= 10
+        ? `https://wa.me/55${numero}?text=${encodeURIComponent(texto)}`
+        : `https://wa.me/?text=${encodeURIComponent(texto)}`;
+      window.open(destino, '_blank', 'noopener');
+      renderApp();
+    });
+  });
+
+  $('#baixar-csv')?.addEventListener('click', () => {
+    const csv = relatorioCsv(empresa, funcionarios, escalas, ano, mes);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `relatorio-escala-${MESES[mes - 1]}-${ano}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    void registrar('relatorio', `Relatório CSV de ${MESES[mes - 1]}/${ano} exportado.`);
+    definirStatus('Relatório CSV baixado');
+  });
+  $('#imprimir-relatorio')?.addEventListener('click', () => window.print());
+
+  $('#duplicar-mes')?.addEventListener('click', () => {
+    if (!repo || !funcionarios.length) return;
+    const anoAnt = mes === 1 ? ano - 1 : ano;
+    const mesAnt = mes === 1 ? 12 : mes - 1;
+    if (!window.confirm(`Duplicar a escala de ${MESES[mesAnt - 1]}/${anoAnt} para ${MESES[mes - 1]}/${ano}? Isso substitui o mês atual da equipe toda.`)) return;
+    void repo.carregarEscalas(empresa.id, anoAnt, mesAnt).then(async (anteriores) => {
+      let copiados = 0;
+      for (const f of funcionarios) {
+        const dias = anteriores.get(f.id);
+        if (!dias) continue;
+        const total = diasNoMes(ano, mes);
+        const ajustados: Dias = {};
+        for (const [dia, turno] of Object.entries(dias)) {
+          if (Number(dia) <= total) ajustados[dia] = turno;
+        }
+        escalas.set(f.id, ajustados);
+        await repo?.salvarEscala(empresa.id, f.id, ano, mes, ajustados);
+        copiados++;
+      }
+      await registrar('duplicar', `Escala de ${MESES[mesAnt - 1]}/${anoAnt} duplicada para ${MESES[mes - 1]}/${ano} (${copiados} funcionário(s)).`);
+      definirStatus(copiados ? `Mês anterior duplicado para ${copiados} funcionário(s)` : 'Nada encontrado no mês anterior');
+      renderApp();
+    }).catch((erro: unknown) => window.alert(`Não consegui duplicar: ${erro instanceof Error ? erro.message : String(erro)}`));
+  });
+
+  $('#registrar-troca')?.addEventListener('click', () => {
+    const a = funcionarios.find((f) => f.id === selecaoTrocaA);
+    const b = funcionarios.find((f) => f.id === selecaoTrocaB);
+    const dia = Number((raiz.querySelector<HTMLInputElement>('#troca-dia'))?.value ?? 0);
+    if (!a || !b || a.id === b.id) { window.alert('Escolha duas pessoas diferentes para a troca.'); return; }
+    if (!dia || dia < 1 || dia > diasNoMes(ano, mes)) { window.alert('Informe um dia válido do mês.'); return; }
+    const diasA = { ...(escalas.get(a.id) ?? {}) };
+    const diasB = { ...(escalas.get(b.id) ?? {}) };
+    const turnoA = diasA[String(dia)];
+    const turnoB = diasB[String(dia)];
+    if (turnoB) diasA[String(dia)] = turnoB; else delete diasA[String(dia)];
+    if (turnoA) diasB[String(dia)] = turnoA; else delete diasB[String(dia)];
+    escalas.set(a.id, diasA);
+    escalas.set(b.id, diasB);
+    salvarEscalaDebounced(a.id);
+    salvarEscalaDebounced(b.id);
+    void registrar('troca',
+      `Troca no dia ${dia}/${mes}: ${a.nome} (${turnoA ? ROTULO_TURNO[turnoA] : 'sem turno'}) ⇄ ${b.nome} (${turnoB ? ROTULO_TURNO[turnoB] : 'sem turno'}).`);
+    definirStatus(`Troca registrada: ${a.nome} ⇄ ${b.nome} no dia ${dia}`);
+    renderApp();
+  });
+
+  $('#form-cobertura')?.addEventListener('submit', (evento) => {
+    evento.preventDefault();
+    if (!repo) return;
+    const form = evento.currentTarget as HTMLFormElement;
+    const coberturaMinima: Record<string, number> = {};
+    form.querySelectorAll<HTMLInputElement>('input[name^="cob-"]').forEach((input) => {
+      const setor = input.name.slice(4);
+      coberturaMinima[setor] = Math.max(0, Number(input.value) || 0);
+    });
+    empresa.coberturaMinima = coberturaMinima;
+    void repo.salvarEmpresa(empresa.id, {
+      nome: empresa.nome, cnpj: empresa.cnpj ?? '',
+      whatsappRh: empresa.whatsappRh ?? '', coberturaMinima,
+    }).then(() => {
+      void registrar('cobertura', 'Cobertura mínima por setor atualizada.');
+      definirStatus('Cobertura mínima salva');
+      renderApp();
+    }).catch((erro: unknown) => window.alert(`Não consegui salvar: ${erro instanceof Error ? erro.message : String(erro)}`));
+  });
+
+  const ligarMascara = (seletor: string, mascara: (v: string) => string): void => {
+    const campo = raiz.querySelector<HTMLInputElement>(seletor);
+    campo?.addEventListener('input', () => { campo.value = mascara(campo.value); });
+  };
+  ligarMascara('#form-perfil-empresa input[name=cnpj]', mascaraCnpj);
+  ligarMascara('#form-perfil-empresa input[name=whatsapp]', mascaraWhatsapp);
+  ligarMascara('#form-funcionario input[name=whatsapp]', mascaraWhatsapp);
+
+  $('#form-perfil-empresa')?.addEventListener('submit', (evento) => {
+    evento.preventDefault();
+    if (!repo) return;
+    const dados = new FormData(evento.currentTarget as HTMLFormElement);
+    const perfil: DadosEmpresa = {
+      nome: String(dados.get('nome') ?? '').trim() || empresa.nome,
+      cnpj: mascaraCnpj(String(dados.get('cnpj') ?? '')),
+      whatsappRh: mascaraWhatsapp(String(dados.get('whatsapp') ?? '')),
+      coberturaMinima: empresa.coberturaMinima,
+    };
+    if (!cnpjValido(perfil.cnpj)) { window.alert('Esse CNPJ parece inválido. Confira ou deixe vazio.'); return; }
+    void repo.salvarEmpresa(empresa.id, perfil).then(async () => {
+      await registrar('perfil', 'Perfil da unidade atualizado (nome/CNPJ/WhatsApp RH).');
+      await carregarMes();
+      definirStatus('Perfil da unidade salvo');
+      renderApp();
+    }).catch((erro: unknown) => window.alert(`Não consegui salvar: ${erro instanceof Error ? erro.message : String(erro)}`));
+  });
+
+  $('#form-nova-unidade')?.addEventListener('submit', (evento) => {
+    evento.preventDefault();
+    if (!repo) return;
+    const dados = new FormData(evento.currentTarget as HTMLFormElement);
+    const nome = String(dados.get('nome') ?? '').trim();
+    if (!nome) return;
+    void repo.criarEmpresa({ nome, cnpj: empresa.cnpj ?? '', whatsappRh: empresa.whatsappRh ?? '' })
+      .then(async (nova) => {
+        empresa = nova;
+        await registrar('unidade', `Nova unidade criada: ${nome}.`);
+        await carregarMes();
+        definirStatus(`Unidade ${nome} criada`);
+        renderApp();
+      })
+      .catch((erro: unknown) => window.alert(`Não consegui criar a unidade: ${erro instanceof Error ? erro.message : String(erro)}`));
+  });
+
+  $('#form-convite')?.addEventListener('submit', (evento) => {
+    evento.preventDefault();
+    if (!repo) return;
+    const dados = new FormData(evento.currentTarget as HTMLFormElement);
+    const email = String(dados.get('email') ?? '').trim().toLowerCase();
+    if (!email) return;
+    void repo.convidarGerente(empresa.id, email).then(async () => {
+      await registrar('convite', `Gerente convidado: ${email}.`);
+      await carregarMes();
+      definirStatus(`Convite registrado para ${email}`);
+      renderApp();
+    }).catch((erro: unknown) => window.alert(erro instanceof Error ? erro.message : String(erro)));
+  });
+
+  raiz.querySelectorAll<HTMLButtonElement>('[data-remover-convite]').forEach((botao) => {
+    botao.addEventListener('click', () => {
+      if (!repo) return;
+      void repo.removerConvite(botao.dataset.removerConvite as string).then(async () => {
+        await carregarMes();
+        renderApp();
+      }).catch((erro: unknown) => window.alert(erro instanceof Error ? erro.message : String(erro)));
+    });
   });
 
   $('#enviar-whatsapp')?.addEventListener('click', () => {
