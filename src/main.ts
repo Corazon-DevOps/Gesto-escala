@@ -1,0 +1,530 @@
+import './style.css';
+import { configurado, supabase } from './supabase';
+import { htmlLanding } from './landing';
+import {
+  MESES,
+  MODELOS,
+  ROTULO_TURNO,
+  SEMANA_CURTA,
+  aplicarModelo,
+  cobertura,
+  copiarSemana,
+  diaDaSemana,
+  diasNoMes,
+  escaparHtml,
+  proximoTurno,
+  resumir,
+  textoWhatsApp,
+  type Dias,
+  type Empresa,
+  type Funcionario,
+  type Modelo,
+  type Turno,
+} from './escala';
+import { RepositorioDemo, RepositorioSupabase, type Repositorio } from './dados';
+
+const raiz = document.querySelector<HTMLDivElement>('#app') as HTMLDivElement;
+
+const hoje = new Date();
+let repo: Repositorio | null = null;
+let emailLogado = '';
+let empresa: Empresa = { id: '', nome: 'Minha loja' };
+let funcionarios: Funcionario[] = [];
+let escalas = new Map<string, Dias>();
+let ano = hoje.getFullYear();
+let mes = hoje.getMonth() + 1;
+let editandoId: string | null = null;
+let statusSalvar = '';
+const timersSalvar = new Map<string, ReturnType<typeof setTimeout>>();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Roteamento por hash: #/ = landing, #/app = aplicativo.
+// Âncoras da landing (#preco etc.) só rolam a página.
+// ---------------------------------------------------------------------------
+
+function rota(): void {
+  const hash = window.location.hash;
+  if (hash.startsWith('#/app')) {
+    void abrirApp();
+  } else if (hash === '' || hash === '#/' || hash === '#') {
+    repo = null;
+    raiz.innerHTML = htmlLanding();
+    window.scrollTo(0, 0);
+  } else {
+    if (!raiz.querySelector('.landing')) raiz.innerHTML = htmlLanding();
+    document.querySelector(hash)?.scrollIntoView({ behavior: 'smooth' });
+  }
+}
+
+window.addEventListener('hashchange', rota);
+rota();
+
+// ---------------------------------------------------------------------------
+// Entrada no app: login Supabase quando configurado; demo local caso
+// contrário (ou quando a pessoa escolhe experimentar sem conta).
+// ---------------------------------------------------------------------------
+
+async function abrirApp(forcarDemo = false): Promise<void> {
+  if (repo && !forcarDemo) {
+    await carregarMes();
+    renderApp();
+    return;
+  }
+  if (forcarDemo || !configurado || !supabase) {
+    repo = new RepositorioDemo();
+    emailLogado = '';
+    await carregarMes();
+    renderApp();
+    return;
+  }
+  raiz.innerHTML = '<main class="tela-simples"><p class="carregando">Abrindo o EscalaPro…</p></main>';
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.user) {
+    emailLogado = data.session.user.email ?? '';
+    repo = new RepositorioSupabase(data.session.user.id);
+    try {
+      await carregarMes();
+      renderApp();
+    } catch (erro) {
+      renderErro(erro);
+    }
+  } else {
+    renderLogin();
+  }
+}
+
+function renderErro(erro: unknown): void {
+  const mensagem = erro instanceof Error ? erro.message : String(erro);
+  raiz.innerHTML = `
+    <main class="tela-simples">
+      <div class="cartao-login">
+        <h1>Não consegui abrir sua escala</h1>
+        <p>Detalhe técnico: ${escaparHtml(mensagem)}</p>
+        <p>Se você acabou de publicar, confira se a migração do banco foi executada no Supabase (passo a passo no README do projeto).</p>
+        <button class="botao botao-primario botao-largo" id="tentar-demo">Experimentar em modo demo</button>
+        <p class="login-nota"><a href="#/">Voltar para a página inicial</a></p>
+      </div>
+    </main>`;
+  raiz.querySelector('#tentar-demo')?.addEventListener('click', () => void abrirApp(true));
+}
+
+function renderLogin(mensagem = '', modo: 'entrar' | 'cadastrar' = 'entrar'): void {
+  raiz.innerHTML = `
+  <main class="tela-simples">
+    <div class="cartao-login">
+      <a class="marca" href="#/"><span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0e3b33"/><g fill="#f4efe4"><rect x="12" y="14" width="11" height="11" rx="3"/><rect x="27" y="14" width="11" height="11" rx="3" opacity=".45"/><rect x="42" y="14" width="11" height="11" rx="3"/><rect x="12" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="27" y="29" width="11" height="11" rx="3"/><rect x="42" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="12" y="44" width="11" height="11" rx="3"/></g><rect x="27" y="44" width="26" height="11" rx="3" fill="#e86a2c"/></svg></span>Escala<strong>Pro</strong></a>
+      <h1>${modo === 'entrar' ? 'Entrar na sua loja' : 'Criar conta da sua loja'}</h1>
+      <p class="login-sub">${modo === 'entrar' ? 'Acesse a escala da sua equipe de qualquer aparelho.' : 'Conta gratuita no piloto. Você monta a primeira escala em minutos.'}</p>
+      ${mensagem ? `<p class="aviso" role="alert">${escaparHtml(mensagem)}</p>` : ''}
+      <form id="form-login">
+        <label>E-mail<input type="email" name="email" required autocomplete="email" placeholder="voce@sualoja.com.br" /></label>
+        <label>Senha<input type="password" name="senha" required minlength="6" autocomplete="${modo === 'entrar' ? 'current-password' : 'new-password'}" placeholder="Mínimo de 6 caracteres" /></label>
+        <button class="botao botao-primario botao-largo" type="submit">${modo === 'entrar' ? 'Entrar' : 'Criar conta e começar'}</button>
+      </form>
+      <p class="login-nota">
+        ${modo === 'entrar'
+          ? 'Ainda não tem conta? <button class="link-botao" id="trocar-modo">Criar conta grátis</button>'
+          : 'Já tem conta? <button class="link-botao" id="trocar-modo">Entrar</button>'}
+      </p>
+      <div class="divisor"><span>ou</span></div>
+      <button class="botao botao-claro botao-largo" id="entrar-demo">Experimentar sem conta (demo)</button>
+      <p class="login-nota">Na demo, os dados ficam só neste navegador.</p>
+    </div>
+  </main>`;
+
+  raiz.querySelector('#trocar-modo')?.addEventListener('click', () =>
+    renderLogin('', modo === 'entrar' ? 'cadastrar' : 'entrar'),
+  );
+  raiz.querySelector('#entrar-demo')?.addEventListener('click', () => void abrirApp(true));
+  raiz.querySelector<HTMLFormElement>('#form-login')?.addEventListener('submit', (evento) => {
+    evento.preventDefault();
+    void enviarLogin(evento.currentTarget as HTMLFormElement, modo);
+  });
+}
+
+async function enviarLogin(form: HTMLFormElement, modo: 'entrar' | 'cadastrar'): Promise<void> {
+  if (!supabase) return;
+  const dados = new FormData(form);
+  const email = String(dados.get('email') ?? '').trim();
+  const senha = String(dados.get('senha') ?? '');
+  const botao = form.querySelector('button[type=submit]') as HTMLButtonElement;
+  botao.disabled = true;
+  botao.textContent = 'Aguarde…';
+  try {
+    if (modo === 'cadastrar') {
+      const { data, error } = await supabase.auth.signUp({ email, password: senha });
+      if (error) throw error;
+      if (!data.session) {
+        renderLogin('Conta criada! Confirme o e-mail que enviamos e depois entre por aqui.', 'entrar');
+        return;
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
+      if (error) throw error;
+    }
+    repo = null;
+    await abrirApp();
+  } catch (erro) {
+    const bruto = erro instanceof Error ? erro.message : String(erro);
+    const amigavel = bruto.includes('Invalid login credentials')
+      ? 'E-mail ou senha incorretos. Confira e tente de novo.'
+      : bruto.includes('already registered')
+        ? 'Este e-mail já tem conta. Use a opção Entrar.'
+        : bruto;
+    renderLogin(amigavel, modo);
+  }
+}
+
+async function carregarMes(): Promise<void> {
+  if (!repo) return;
+  const estado = await repo.carregar(ano, mes);
+  empresa = estado.empresa;
+  funcionarios = estado.funcionarios;
+  escalas = estado.escalas;
+}
+
+// ---------------------------------------------------------------------------
+// Tela do app
+// ---------------------------------------------------------------------------
+
+function renderApp(): void {
+  const total = diasNoMes(ano, mes);
+  const dias = Array.from({ length: total }, (_, i) => i + 1);
+  const cob = cobertura(funcionarios, escalas, ano, mes);
+  const ehMesAtual = ano === hoje.getFullYear() && mes === hoje.getMonth() + 1;
+
+  const cabecalhoDias = dias
+    .map((dia) => {
+      const semana = diaDaSemana(ano, mes, dia);
+      const classes = ['dia-cab', semana === 0 ? 'domingo' : '', ehMesAtual && dia === hoje.getDate() ? 'hoje' : '']
+        .filter(Boolean)
+        .join(' ');
+      return `<th class="${classes}"><span>${dia}</span><small>${SEMANA_CURTA[semana]}</small></th>`;
+    })
+    .join('');
+
+  const linhas = funcionarios
+    .map((f) => {
+      const diasFunc = escalas.get(f.id) ?? {};
+      const celulas = dias
+        .map((dia) => {
+          const turno = diasFunc[String(dia)];
+          const semana = diaDaSemana(ano, mes, dia);
+          return `<td class="${semana === 0 ? 'col-domingo' : ''}"><button type="button" class="celula-grade ${turno ? `turno-${turno.toLowerCase()}` : 'turno-vazio'}" data-func="${f.id}" data-dia="${dia}" aria-label="${escaparHtml(f.nome)}, dia ${dia}: ${turno ? ROTULO_TURNO[turno] : 'não definido'}. Toque para trocar.">${turno ?? '·'}</button></td>`;
+        })
+        .join('');
+      return `<tr>
+        <th class="col-nome">
+          <span class="nome-func">${escaparHtml(f.nome)}</span>
+          ${f.cargo ? `<small>${escaparHtml(f.cargo)}</small>` : ''}
+          <span class="acoes-func">
+            <button type="button" class="mini-botao" data-editar="${f.id}">Editar</button>
+            <button type="button" class="mini-botao mini-perigo" data-apagar="${f.id}">Apagar</button>
+          </span>
+        </th>${celulas}</tr>`;
+    })
+    .join('');
+
+  const linhaCobertura = dias
+    .map((dia) => `<td class="${cob[dia - 1] === 0 ? 'cobertura-zero' : ''}">${cob[dia - 1]}</td>`)
+    .join('');
+
+  const linhasResumo = funcionarios
+    .map((f) => {
+      const r = resumir(escalas.get(f.id) ?? {}, ano, mes);
+      return `<tr>
+        <td class="resumo-nome">${escaparHtml(f.nome)}${f.cargo ? `<small>${escaparHtml(f.cargo)}</small>` : ''}</td>
+        <td>${r.trabalhados}</td><td>${r.folgas}</td><td>${r.domingosTrabalhados}</td>
+        <td>${r.horas}h</td><td>${r.indefinidos || '—'}</td></tr>`;
+    })
+    .join('');
+
+  const opcoesAlvo = ['<option value="todos">Equipe toda</option>']
+    .concat(funcionarios.map((f) => `<option value="${f.id}">${escaparHtml(f.nome)}</option>`))
+    .join('');
+
+  raiz.innerHTML = `
+  <div class="app">
+    <header class="app-topo nao-imprimir">
+      <a class="marca" href="#/"><span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0e3b33"/><g fill="#f4efe4"><rect x="12" y="14" width="11" height="11" rx="3"/><rect x="27" y="14" width="11" height="11" rx="3" opacity=".45"/><rect x="42" y="14" width="11" height="11" rx="3"/><rect x="12" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="27" y="29" width="11" height="11" rx="3"/><rect x="42" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="12" y="44" width="11" height="11" rx="3"/></g><rect x="27" y="44" width="26" height="11" rx="3" fill="#e86a2c"/></svg></span>Escala<strong>Pro</strong></a>
+      <div class="app-topo-acoes">
+        ${repo?.demo
+          ? '<span class="selo selo-demo">Modo demo — dados só neste navegador</span>'
+          : `<span class="selo">${escaparHtml(emailLogado)}</span><button class="botao botao-claro botao-pequeno" id="sair">Sair</button>`}
+      </div>
+    </header>
+
+    ${repo?.demo ? `<p class="faixa-demo nao-imprimir">Você está experimentando com dados de exemplo, salvos apenas neste navegador. ${configurado ? 'Crie uma conta para guardar a escala da sua loja e acessar de qualquer aparelho.' : 'Quando o login estiver configurado, sua escala fica salva na sua conta.'}</p>` : ''}
+
+    <main class="app-conteudo">
+      <div class="cabecalho-escala">
+        <div>
+          <label class="rotulo-campo nao-imprimir" for="nome-empresa">Nome da loja</label>
+          <input id="nome-empresa" class="input-empresa" value="${escaparHtml(empresa.nome)}" maxlength="60" />
+          <h1 class="titulo-impressao">Escala de ${MESES[mes - 1]}/${ano} — ${escaparHtml(empresa.nome)}</h1>
+        </div>
+        <div class="nav-mes nao-imprimir">
+          <button class="botao botao-claro botao-pequeno" id="mes-anterior" aria-label="Mês anterior">‹</button>
+          <strong>${MESES[mes - 1]} de ${ano}</strong>
+          <button class="botao botao-claro botao-pequeno" id="mes-seguinte" aria-label="Mês seguinte">›</button>
+          ${ehMesAtual ? '' : '<button class="botao botao-claro botao-pequeno" id="mes-hoje">Hoje</button>'}
+        </div>
+      </div>
+
+      <section class="painel nao-imprimir" aria-label="Montar a escala">
+        <div class="painel-linha">
+          <label>Modelo rápido
+            <select id="modelo">
+              ${MODELOS.map((m) => `<option value="${m.id}">${m.nome}</option>`).join('')}
+            </select>
+          </label>
+          <label>Turno base
+            <select id="turno-base">
+              <option value="M">Manhã</option><option value="T">Tarde</option><option value="N">Noite</option>
+            </select>
+          </label>
+          <label>Aplicar em
+            <select id="alvo">${opcoesAlvo}</select>
+          </label>
+          <button class="botao botao-primario" id="aplicar-modelo">Aplicar modelo</button>
+          <button class="botao botao-claro" id="copiar-semana">Copiar 1ª semana p/ o mês</button>
+        </div>
+        <p class="painel-dica" id="dica-modelo"></p>
+        <p class="painel-dica">Toque numa célula para alternar: <strong>M</strong> manhã → <strong>T</strong> tarde → <strong>N</strong> noite → <strong>F</strong> folga → vazio.</p>
+      </section>
+
+      <section class="grade-wrap" aria-label="Grade mensal da escala">
+        ${funcionarios.length === 0
+          ? '<p class="vazio">Nenhum funcionário ainda. Cadastre a primeira pessoa da equipe logo abaixo e a grade aparece aqui.</p>'
+          : `<div class="grade-scroll"><table class="grade">
+              <thead><tr><th class="col-nome col-cab">Equipe</th>${cabecalhoDias}</tr></thead>
+              <tbody>${linhas}</tbody>
+              <tfoot><tr><th class="col-nome">Trabalhando</th>${linhaCobertura}</tr></tfoot>
+            </table></div>
+            <p class="legenda"><i class="ponto ponto-m"></i> M manhã <i class="ponto ponto-t"></i> T tarde <i class="ponto ponto-n"></i> N noite <i class="ponto ponto-f"></i> F folga · A linha “Trabalhando” mostra a cobertura de cada dia.</p>`}
+      </section>
+
+      <section class="painel nao-imprimir" aria-label="Equipe">
+        <h2>${editandoId ? 'Editar funcionário' : 'Adicionar à equipe'}</h2>
+        <form id="form-funcionario" class="painel-linha">
+          <label>Nome<input name="nome" required maxlength="60" placeholder="Ex.: Maria Silva" /></label>
+          <label>Cargo<input name="cargo" maxlength="40" placeholder="Ex.: Caixa" /></label>
+          <button class="botao botao-primario" type="submit">${editandoId ? 'Salvar alterações' : 'Adicionar'}</button>
+          ${editandoId ? '<button class="botao botao-claro" type="button" id="cancelar-edicao">Cancelar</button>' : ''}
+        </form>
+      </section>
+
+      ${funcionarios.length ? `
+      <section class="resumo" aria-label="Resumo do mês por funcionário">
+        <h2>Resumo de ${MESES[mes - 1]}</h2>
+        <div class="grade-scroll"><table class="tabela-resumo">
+          <thead><tr><th>Funcionário</th><th>Dias de trabalho</th><th>Folgas</th><th>Domingos trabalhados</th><th>Horas estimadas</th><th>Sem definir</th></tr></thead>
+          <tbody>${linhasResumo}</tbody>
+        </table></div>
+        <p class="painel-dica">Horas estimadas: manhã/tarde = 8h, noite = 12h. É uma referência de planejamento, não controle de ponto.</p>
+      </section>
+
+      <section class="acoes-compartilhar nao-imprimir" aria-label="Compartilhar a escala">
+        <button class="botao botao-whatsapp" id="enviar-whatsapp">Enviar no WhatsApp</button>
+        <button class="botao botao-claro" id="copiar-texto">Copiar texto</button>
+        <button class="botao botao-claro" id="imprimir">Imprimir / PDF</button>
+        <span class="status-salvar" role="status">${escaparHtml(statusSalvar)}</span>
+      </section>` : ''}
+    </main>
+  </div>`;
+
+  ligarEventosApp();
+  atualizarDicaModelo();
+}
+
+// ---------------------------------------------------------------------------
+// Eventos e ações
+// ---------------------------------------------------------------------------
+
+function $(seletor: string): HTMLElement | null {
+  return raiz.querySelector(seletor);
+}
+
+function atualizarDicaModelo(): void {
+  const select = $('#modelo') as HTMLSelectElement | null;
+  const dica = $('#dica-modelo');
+  if (!select || !dica) return;
+  const modelo = MODELOS.find((m) => m.id === select.value);
+  dica.textContent = modelo ? `${modelo.nome}: ${modelo.descricao}. Aplicar substitui o mês inteiro do alvo escolhido.` : '';
+}
+
+function definirStatus(texto: string): void {
+  statusSalvar = texto;
+  const el = $('.status-salvar');
+  if (el) el.textContent = texto;
+}
+
+function salvarEscalaDebounced(funcionarioId: string): void {
+  if (!repo) return;
+  definirStatus('Salvando…');
+  const anterior = timersSalvar.get(funcionarioId);
+  if (anterior) clearTimeout(anterior);
+  timersSalvar.set(
+    funcionarioId,
+    setTimeout(() => {
+      void repo
+        ?.salvarEscala(empresa.id, funcionarioId, ano, mes, escalas.get(funcionarioId) ?? {})
+        .then(() => definirStatus(repo?.demo ? 'Salvo neste navegador' : 'Salvo na sua conta'))
+        .catch((erro: unknown) =>
+          definirStatus(`Erro ao salvar: ${erro instanceof Error ? erro.message : String(erro)}`),
+        );
+    }, 350),
+  );
+}
+
+async function trocarMes(delta: number): Promise<void> {
+  mes += delta;
+  if (mes < 1) { mes = 12; ano--; }
+  if (mes > 12) { mes = 1; ano++; }
+  editandoId = null;
+  await carregarMes();
+  renderApp();
+}
+
+function ligarEventosApp(): void {
+  $('#sair')?.addEventListener('click', () => {
+    void supabase?.auth.signOut().then(() => {
+      repo = null;
+      emailLogado = '';
+      renderLogin();
+    });
+  });
+
+  const inputEmpresa = $('#nome-empresa') as HTMLInputElement | null;
+  inputEmpresa?.addEventListener('change', () => {
+    const nome = inputEmpresa.value.trim() || 'Minha loja';
+    empresa.nome = nome;
+    void repo?.salvarNomeEmpresa(empresa.id, nome).catch(() => undefined);
+    renderApp();
+  });
+
+  $('#mes-anterior')?.addEventListener('click', () => void trocarMes(-1));
+  $('#mes-seguinte')?.addEventListener('click', () => void trocarMes(1));
+  $('#mes-hoje')?.addEventListener('click', () => {
+    ano = hoje.getFullYear();
+    mes = hoje.getMonth() + 1;
+    void carregarMes().then(renderApp);
+  });
+
+  $('#modelo')?.addEventListener('change', atualizarDicaModelo);
+
+  $('#aplicar-modelo')?.addEventListener('click', () => {
+    const modelo = ($('#modelo') as HTMLSelectElement).value as Modelo;
+    const turno = ($('#turno-base') as HTMLSelectElement).value as Exclude<Turno, 'F'>;
+    const alvo = ($('#alvo') as HTMLSelectElement).value;
+    const alvos = alvo === 'todos' ? funcionarios : funcionarios.filter((f) => f.id === alvo);
+    if (!alvos.length) return;
+    const nomeAlvo = alvo === 'todos' ? 'a equipe toda' : alvos[0].nome;
+    if (!window.confirm(`Aplicar o modelo ${modelo} em ${nomeAlvo}? Isso substitui a escala de ${MESES[mes - 1]}.`)) return;
+    alvos.forEach((f) => {
+      const indice = funcionarios.findIndex((x) => x.id === f.id);
+      escalas.set(f.id, aplicarModelo(modelo, turno, ano, mes, indice));
+      salvarEscalaDebounced(f.id);
+    });
+    renderApp();
+  });
+
+  $('#copiar-semana')?.addEventListener('click', () => {
+    if (!funcionarios.length) return;
+    if (!window.confirm(`Repetir o padrão dos dias 1 a 7 para o resto de ${MESES[mes - 1]}, para a equipe toda?`)) return;
+    funcionarios.forEach((f) => {
+      escalas.set(f.id, copiarSemana(escalas.get(f.id) ?? {}, ano, mes));
+      salvarEscalaDebounced(f.id);
+    });
+    renderApp();
+  });
+
+  // Toque na célula alterna o turno (delegação: grade pode ter 50 x 31 células).
+  raiz.querySelector('.grade')?.addEventListener('click', (evento) => {
+    const botao = (evento.target as HTMLElement).closest<HTMLButtonElement>('.celula-grade');
+    if (!botao) return;
+    const funcionarioId = botao.dataset.func as string;
+    const dia = botao.dataset.dia as string;
+    const dias = { ...(escalas.get(funcionarioId) ?? {}) };
+    const proximo = proximoTurno(dias[dia]);
+    if (proximo) dias[dia] = proximo;
+    else delete dias[dia];
+    escalas.set(funcionarioId, dias);
+    salvarEscalaDebounced(funcionarioId);
+    renderApp();
+  });
+
+  raiz.querySelectorAll<HTMLButtonElement>('[data-editar]').forEach((botao) => {
+    botao.addEventListener('click', () => {
+      const f = funcionarios.find((x) => x.id === botao.dataset.editar);
+      if (!f) return;
+      editandoId = f.id;
+      renderApp();
+      const form = $('#form-funcionario') as HTMLFormElement | null;
+      if (form) {
+        (form.elements.namedItem('nome') as HTMLInputElement).value = f.nome;
+        (form.elements.namedItem('cargo') as HTMLInputElement).value = f.cargo;
+        form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+  });
+
+  raiz.querySelectorAll<HTMLButtonElement>('[data-apagar]').forEach((botao) => {
+    botao.addEventListener('click', () => {
+      const f = funcionarios.find((x) => x.id === botao.dataset.apagar);
+      if (!f || !repo) return;
+      if (!window.confirm(`Apagar ${f.nome} e toda a escala dele(a)? Não dá para desfazer.`)) return;
+      void repo.apagarFuncionario(f.id).then(async () => {
+        if (editandoId === f.id) editandoId = null;
+        await carregarMes();
+        renderApp();
+      });
+    });
+  });
+
+  $('#cancelar-edicao')?.addEventListener('click', () => {
+    editandoId = null;
+    renderApp();
+  });
+
+  $('#form-funcionario')?.addEventListener('submit', (evento) => {
+    evento.preventDefault();
+    if (!repo) return;
+    const form = evento.currentTarget as HTMLFormElement;
+    const dados = new FormData(form);
+    const nome = String(dados.get('nome') ?? '').trim();
+    const cargo = String(dados.get('cargo') ?? '').trim();
+    if (!nome) return;
+    const acao = editandoId
+      ? repo.atualizarFuncionario(editandoId, nome, cargo)
+      : repo.criarFuncionario(empresa.id, nome, cargo, funcionarios.length).then(() => undefined);
+    void acao
+      .then(async () => {
+        editandoId = null;
+        await carregarMes();
+        renderApp();
+      })
+      .catch((erro: unknown) => window.alert(`Não consegui salvar: ${erro instanceof Error ? erro.message : String(erro)}`));
+  });
+
+  $('#enviar-whatsapp')?.addEventListener('click', () => {
+    const texto = textoWhatsApp(empresa, funcionarios, escalas, ano, mes);
+    window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+  });
+
+  $('#copiar-texto')?.addEventListener('click', () => {
+    const texto = textoWhatsApp(empresa, funcionarios, escalas, ano, mes);
+    void navigator.clipboard
+      .writeText(texto)
+      .then(() => definirStatus('Texto copiado — cole no grupo da equipe'))
+      .catch(() => window.prompt('Copie o texto da escala:', texto));
+  });
+
+  $('#imprimir')?.addEventListener('click', () => window.print());
+}
