@@ -26,6 +26,8 @@
 
 html { scroll-behavior: smooth; }
 
+html, body { overflow-x: clip; max-width: 100%; }
+
 body {
   margin: 0;
   background: var(--fundo);
@@ -33,7 +35,15 @@ body {
   font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
+
+img, svg, table { max-width: 100%; }
+button, a, summary, input, select { touch-action: manipulation; }
+/* Filhos de grid/flex não podem forçar a página além da viewport
+   (a grade mensal larga vive dentro do próprio scroll horizontal). */
+.hero > *, .app-conteudo > *, .grade-cards > *, .passos > *,
+.cabecalho-escala > *, .painel-linha > * { min-width: 0; }
 
 h1, h2 {
   font-family: Fraunces, Georgia, "Times New Roman", serif;
@@ -67,7 +77,8 @@ button, input, select { font: inherit; }
 .botao-claro:hover { border-color: var(--verde); }
 .botao-whatsapp { background: #1faa55; color: #fff; }
 .botao-whatsapp:hover { background: #178a45; }
-.botao-pequeno { padding: 8px 16px; font-size: 0.9rem; }
+.botao { min-height: 48px; }
+.botao-pequeno { padding: 8px 16px; font-size: 0.9rem; min-height: 44px; }
 .botao-largo { width: 100%; }
 
 .marca {
@@ -410,11 +421,20 @@ button, input, select { font: inherit; }
   min-width: 168px;
   max-width: 200px;
   padding: 6px 12px 6px 4px !important;
-  box-shadow: 8px 0 12px -10px rgba(23, 37, 31, 0.35);
+  /* A primeira sombra preenche o vão do border-spacing para as células
+     não aparecerem atrás da coluna fixa ao rolar. */
+  box-shadow: 6px 0 0 var(--superficie), 12px 0 14px -10px rgba(23, 37, 31, 0.35);
 }
+thead .col-nome, tfoot .col-nome { z-index: 3; }
 .col-cab { color: var(--tinta-suave); font-size: 0.85rem; }
-.nome-func { display: block; font-weight: 700; font-size: 0.96rem; }
-.col-nome small { display: block; color: var(--tinta-suave); font-weight: 500; }
+.nome-func {
+  display: block; font-weight: 700; font-size: 0.96rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.col-nome small {
+  display: block; color: var(--tinta-suave); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .acoes-func { display: flex; gap: 6px; margin-top: 5px; }
 .mini-botao {
   border: 1px solid var(--linha);
@@ -465,7 +485,18 @@ button, input, select { font: inherit; }
   white-space: nowrap;
 }
 .tabela-resumo th { background: #f3efe4; font-size: 0.86rem; color: var(--tinta-suave); }
-.tabela-resumo .resumo-nome { text-align: left; font-weight: 700; }
+.tabela-resumo .resumo-nome {
+  text-align: left; font-weight: 700;
+  position: sticky; left: 0; z-index: 2;
+  background: var(--superficie);
+  box-shadow: 8px 0 12px -10px rgba(23, 37, 31, 0.35);
+  max-width: 150px;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.tabela-resumo thead th:first-child {
+  position: sticky; left: 0; z-index: 3; background: #f3efe4;
+  text-align: left;
+}
 .tabela-resumo .resumo-nome small { display: block; color: var(--tinta-suave); font-weight: 500; }
 
 .acoes-compartilhar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
@@ -478,11 +509,129 @@ button, input, select { font: inherit; }
   .grade-cards, .passos { grid-template-columns: 1fr; }
   .topo-nav { display: none; }
   .topo { justify-content: space-between; }
-  .col-nome { min-width: 128px; }
-  .celula-grade { width: 36px; height: 40px; }
   .painel-linha label { flex: 1 1 140px; }
   .painel-linha input, .painel-linha select { width: 100%; min-width: 0; }
   .acoes-compartilhar .botao { flex: 1 1 100%; }
+}
+
+/* Celular (360–430px): sem rolagem lateral da página, toque ≥ 44px,
+   grade mensal com scroll próprio e coluna de nomes fixa. */
+@media (max-width: 640px) {
+  .landing { padding: 0 18px; }
+  .app { padding: 0 14px calc(48px + env(safe-area-inset-bottom)); }
+
+  /* Topo da landing */
+  .topo { gap: 12px; padding: 14px 0; }
+  .marca { font-size: 1.12rem; gap: 8px; }
+  .marca-icone svg { width: 30px; height: 30px; }
+  .topo .botao { padding: 10px 16px; font-size: 0.92rem; white-space: nowrap; }
+
+  /* Hero */
+  .hero { gap: 30px; padding: 34px 0 36px; }
+  .hero h1 { font-size: 2rem; }
+  .hero-sub { font-size: 1.02rem; margin-bottom: 24px; }
+  .hero-acoes { flex-direction: column; }
+  .hero-acoes .botao { width: 100%; min-height: 52px; }
+  .mini-grade { transform: none; padding: 14px; }
+  .mini-grade figcaption { font-size: 0.95rem; }
+  .mini-scroll { margin: 0 -14px; padding: 0 14px; scrollbar-width: none; }
+  .mini-scroll::-webkit-scrollbar { display: none; }
+  .mini-nome { position: sticky; left: 0; background: var(--superficie); z-index: 2; }
+  .celula { width: 32px; height: 32px; }
+
+  /* Seções e cards */
+  .secao { padding: 38px 0; }
+  .secao h2 { font-size: 1.62rem; margin-bottom: 24px; }
+  .card { padding: 18px; }
+  .passos { gap: 22px; }
+  .preco-cartao { padding: 26px 20px; border-radius: 20px; }
+  .preco-valor { font-size: 2.55rem; }
+  .preco-valor small { display: block; margin-top: 2px; }
+  .faq details { padding: 6px 16px; }
+  .faq summary { padding: 12px 0; min-height: 44px; }
+  .cta-final .botao { width: 100%; min-height: 52px; }
+  .rodape { padding: 26px 0 36px; }
+
+  /* Login */
+  .tela-simples { padding: 16px; }
+  .cartao-login { padding: 26px 20px; }
+  .cartao-login h1 { font-size: 1.62rem; }
+  .cartao-login input { min-height: 52px; font-size: 16px; width: 100%; }
+  .link-botao { padding: 12px 4px; margin: -12px -4px; }
+
+  /* Topo do app */
+  .app-topo { flex-wrap: wrap; gap: 10px 12px; padding: 14px 0; }
+  .app-topo-acoes {
+    flex: 1 1 100%; order: 2; margin-left: 0;
+    justify-content: space-between; min-width: 0;
+  }
+  .selo {
+    flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    text-align: center; padding: 10px 12px;
+  }
+  .faixa-demo { padding: 12px 14px; font-size: 0.92rem; }
+
+  /* Cabeçalho da escala + navegação de mês */
+  .app-conteudo { padding-top: 18px; gap: 16px; }
+  .cabecalho-escala { flex-direction: column; align-items: stretch; gap: 14px; }
+  .input-empresa { width: 100%; font-size: 1.55rem; }
+  .nav-mes { width: 100%; }
+  .nav-mes strong { flex: 1; min-width: 0; font-size: 1.02rem; }
+  .nav-mes .botao { min-width: 48px; min-height: 48px; padding: 8px 12px; font-size: 1.15rem; }
+  .nav-mes #mes-hoje { font-size: 0.92rem; }
+
+  /* Painéis de montar escala / equipe */
+  .painel { padding: 16px; }
+  .painel h2 { font-size: 1.22rem; }
+  .painel-linha { flex-direction: column; align-items: stretch; gap: 12px; }
+  .painel-linha label { flex: none; width: 100%; }
+  .painel-linha input, .painel-linha select {
+    width: 100%; min-width: 0; min-height: 52px; font-size: 16px;
+  }
+  .painel-linha .botao { width: 100%; min-height: 52px; }
+
+  /* Grade mensal: scroll horizontal controlado, nomes fixos */
+  .grade-wrap { padding: 10px 8px; }
+  .grade-scroll {
+    overflow-x: auto; overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    max-width: 100%;
+  }
+  .col-nome { min-width: 112px; max-width: 112px; padding-right: 8px !important; }
+  .nome-func { font-size: 0.9rem; }
+  .col-nome small { font-size: 0.78rem; }
+  .acoes-func { gap: 5px; }
+  .mini-botao {
+    flex: 1; min-height: 44px; padding: 4px 2px;
+    font-size: 0.74rem; border-radius: 10px;
+  }
+  .dia-cab { min-width: 44px; }
+  .celula-grade { width: 44px; height: 48px; font-size: 1rem; border-radius: 11px; }
+  .grade tfoot th, .grade tfoot td { font-size: 0.95rem; }
+  .legenda { font-size: 0.83rem; line-height: 1.7; }
+
+  /* Resumo */
+  .resumo h2 { font-size: 1.32rem; }
+  .tabela-resumo th, .tabela-resumo td { padding: 10px 10px; font-size: 0.92rem; }
+  .tabela-resumo th { white-space: normal; min-width: 76px; }
+  .tabela-resumo .resumo-nome { max-width: 118px; }
+
+  /* Compartilhar */
+  .acoes-compartilhar { gap: 10px; }
+  .acoes-compartilhar .botao { min-height: 52px; }
+  .status-salvar { width: 100%; text-align: center; }
+}
+
+@media (max-width: 380px) {
+  .landing { padding: 0 14px; }
+  .hero h1 { font-size: 1.82rem; }
+  .marca { font-size: 1.04rem; }
+  .topo .botao { padding: 10px 13px; font-size: 0.88rem; }
+  .col-nome { min-width: 102px; max-width: 102px; }
+  .tabela-resumo .resumo-nome { max-width: 104px; }
 }
 
 /* ---------------- Impressão / PDF ---------------- */
@@ -503,7 +652,11 @@ button, input, select { font: inherit; }
     font-size: 0.78rem; border-radius: 5px;
     print-color-adjust: exact; -webkit-print-color-adjust: exact;
   }
-  .col-nome { position: static; box-shadow: none; min-width: 110px; }
+  .col-nome { position: static; box-shadow: none; min-width: 110px; max-width: none; }
+  .tabela-resumo .resumo-nome, .tabela-resumo thead th:first-child {
+    position: static; box-shadow: none; max-width: none;
+  }
+  .mini-botao { display: none; }
   .dia-cab { min-width: 22px; }
   .resumo h2 { font-size: 1.15rem; }
   .tabela-resumo th, .tabela-resumo td { padding: 6px 8px; font-size: 0.85rem; }
