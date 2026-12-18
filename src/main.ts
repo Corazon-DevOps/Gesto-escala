@@ -36,6 +36,13 @@ let ano = hoje.getFullYear();
 let mes = hoje.getMonth() + 1;
 let editandoId: string | null = null;
 let menuFuncId: string | null = null;
+// Seleção dos dropdowns customizados (persiste entre renderizações).
+let selecaoModelo: Modelo = '6x1';
+let selecaoTurno: Exclude<Turno, 'F'> = 'M';
+let selecaoAlvo = 'todos';
+let dropdownAberto: string | null = null;
+let focoAposRender: string | null = null;
+let painelAnimadoChave = '';
 let statusSalvar = '';
 const timersSalvar = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -205,6 +212,245 @@ function nomeCurto(nome: string): string {
   return `${partes[0]} ${partes[partes.length - 1][0].toUpperCase()}.`;
 }
 
+
+// ---------------------------------------------------------------------------
+// Dropdown customizado (substitui o <select> nativo, feio no Android):
+// botão elegante + menu com descrição, check na opção e teclado completo.
+// ---------------------------------------------------------------------------
+
+interface OpcaoDropdown {
+  valor: string;
+  titulo: string;
+  descricao: string;
+  selo?: string;
+}
+
+function dropdownHtml(id: string, rotulo: string, valorAtual: string, opcoes: OpcaoDropdown[]): string {
+  const atual = opcoes.find((o) => o.valor === valorAtual) ?? opcoes[0];
+  const aberto = dropdownAberto === id;
+  const itens = opcoes
+    .map((o) => {
+      const selecionada = o.valor === atual.valor;
+      return `<button type="button" role="option" aria-selected="${selecionada}" tabindex="-1"
+        class="dropdown-opcao ${selecionada ? 'selecionada' : ''}"
+        data-dropdown="${id}" data-valor="${escaparHtml(o.valor)}">
+        <span class="dropdown-opcao-textos">
+          <strong>${escaparHtml(o.titulo)}${o.selo ? ` <em class="dropdown-selo">${escaparHtml(o.selo)}</em>` : ''}</strong>
+          <small>${escaparHtml(o.descricao)}</small>
+        </span>
+        <span class="dropdown-check" aria-hidden="true">${selecionada ? '✓' : ''}</span>
+      </button>`;
+    })
+    .join('');
+  return `<div class="campo-dropdown">
+    <span class="campo-rotulo" id="rotulo-${id}">${rotulo}</span>
+    <div class="dropdown ${aberto ? 'aberto' : ''}">
+      <button type="button" class="dropdown-botao" id="botao-${id}"
+        aria-haspopup="listbox" aria-expanded="${aberto}" aria-labelledby="rotulo-${id} botao-${id}"
+        data-abrir-dropdown="${id}">
+        <span class="dropdown-atual">
+          <strong>${escaparHtml(atual.titulo)}</strong>
+          <small>${escaparHtml(atual.descricao)}</small>
+        </span>
+        <span class="dropdown-seta" aria-hidden="true">▾</span>
+      </button>
+      ${aberto ? `<div class="dropdown-fundo" data-fechar-dropdown></div>
+      <div class="dropdown-menu" role="listbox" aria-labelledby="rotulo-${id}">${itens}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+function opcoesModelo(): OpcaoDropdown[] {
+  return MODELOS.map((m) => ({ valor: m.id, titulo: m.nome, descricao: m.descricao }));
+}
+
+function opcoesTurno(): OpcaoDropdown[] {
+  return [
+    { valor: 'M', titulo: 'Manhã', descricao: 'Turno da manhã · 8h estimadas', selo: 'M' },
+    { valor: 'T', titulo: 'Tarde', descricao: 'Turno da tarde · 8h estimadas', selo: 'T' },
+    { valor: 'N', titulo: 'Noite', descricao: 'Turno da noite · 12h estimadas', selo: 'N' },
+  ];
+}
+
+function opcoesAlvo(): OpcaoDropdown[] {
+  return [
+    { valor: 'todos', titulo: 'Equipe toda', descricao: 'Aplica o modelo em todo mundo, folgas desencontradas quando o modelo permite' },
+    ...funcionarios.map((f) => ({
+      valor: f.id,
+      titulo: f.nome,
+      descricao: f.cargo ? `Só ${nomeCurto(f.nome)} · ${f.cargo}` : `Só ${nomeCurto(f.nome)}`,
+    })),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Painel do gestor: tudo calculado da escala real (ou demo), nada inventado.
+// ---------------------------------------------------------------------------
+
+function painelGestorHtml(cob: number[], ehMesAtual: boolean): string {
+  const total = diasNoMes(ano, mes);
+  const diaRef = ehMesAtual ? hoje.getDate() : 1;
+  const rotuloRef = ehMesAtual ? 'hoje' : 'no dia 1';
+  let trabalhandoRef = 0;
+  let folgaRef = 0;
+  let indefinidosMes = 0;
+  let horasMes = 0;
+  for (const f of funcionarios) {
+    const dias = escalas.get(f.id) ?? {};
+    const t = dias[String(diaRef)];
+    if (t === 'F') folgaRef++;
+    else if (t) trabalhandoRef++;
+    const r = resumir(dias, ano, mes);
+    indefinidosMes += r.indefinidos;
+    horasMes += r.horas;
+  }
+  const diasSemCobertura = funcionarios.length ? cob.filter((c) => c === 0).length : 0;
+  const coberturaMedia = funcionarios.length
+    ? (cob.reduce((a, b) => a + b, 0) / total).toFixed(1).replace('.', ',')
+    : '0';
+  const hora = hoje.getHours();
+  const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
+  const dataRef = ehMesAtual
+    ? hoje.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
+    : `${MESES[mes - 1]} de ${ano}`;
+
+  const kpis: { valor: number; rotulo: string; detalhe: string; alerta?: boolean }[] = [
+    { valor: funcionarios.length, rotulo: 'Funcionários', detalhe: funcionarios.length === 1 ? 'na equipe' : 'na equipe' },
+    { valor: trabalhandoRef, rotulo: `Trabalhando ${rotuloRef}`, detalhe: `de ${funcionarios.length} na equipe` },
+    { valor: folgaRef, rotulo: `De folga ${rotuloRef}`, detalhe: ehMesAtual ? 'descansando hoje' : 'no primeiro dia do mês' },
+    {
+      valor: diasSemCobertura,
+      rotulo: 'Dias sem cobertura',
+      detalhe: diasSemCobertura ? 'loja sem ninguém — atenção' : 'nenhum dia descoberto',
+      alerta: diasSemCobertura > 0,
+    },
+    { valor: horasMes, rotulo: 'Horas estimadas', detalhe: `no mês · média ${coberturaMedia}/dia` },
+  ];
+  const kpisHtml = kpis
+    .map(
+      (k) => `<div class="kpi ${k.alerta ? 'kpi-alerta' : ''}">
+        <strong data-contador="${k.valor}">0</strong>
+        <span>${k.rotulo}</span>
+        <small>${k.detalhe}</small>
+      </div>`,
+    )
+    .join('');
+
+  // Mini calendário com cobertura por dia.
+  const primeiroSemana = diaDaSemana(ano, mes, 1);
+  const vazios = Array.from({ length: primeiroSemana }, () => '<span class="mini-dia mini-dia-vazio"></span>').join('');
+  const miniDias = cob
+    .map((c, i) => {
+      const dia = i + 1;
+      const nivel = !funcionarios.length ? 'neutro' : c === 0 ? 'zero' : c === 1 ? 'baixa' : 'boa';
+      const ehHoje = ehMesAtual && dia === hoje.getDate();
+      return `<span class="mini-dia cobertura-${nivel} ${ehHoje ? 'mini-dia-hoje' : ''}"
+        title="Dia ${dia}: ${c} trabalhando">
+        <strong>${dia}</strong><small>${funcionarios.length ? c : '·'}</small>
+      </span>`;
+    })
+    .join('');
+
+  // Gráfico de barras da cobertura diária.
+  const maxCob = Math.max(1, ...cob);
+  const barras = cob
+    .map((c, i) => {
+      const altura = Math.max(6, Math.round((c / maxCob) * 100));
+      const nivel = !funcionarios.length ? 'neutro' : c === 0 ? 'zero' : c === 1 ? 'baixa' : 'boa';
+      return `<span class="barra-wrap" title="Dia ${i + 1}: ${c} trabalhando">
+        <span class="barra barra-${nivel}" style="height:${altura}%"></span>
+        <small>${(i + 1) % 5 === 1 || i === 0 ? i + 1 : ''}</small>
+      </span>`;
+    })
+    .join('');
+
+  // Alertas: próximos dias críticos a partir de hoje (ou do dia 1).
+  const alertas: string[] = [];
+  if (funcionarios.length) {
+    for (let dia = diaRef; dia <= total && alertas.length < 5; dia++) {
+      const c = cob[dia - 1];
+      const indefinidosDia = funcionarios.filter((f) => !(escalas.get(f.id) ?? {})[String(dia)]).length;
+      const quando = ehMesAtual && dia === hoje.getDate() ? 'Hoje' : `Dia ${dia}`;
+      const semana = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][diaDaSemana(ano, mes, dia)];
+      if (c === 0) {
+        alertas.push(`<li class="alerta-critico"><strong>${quando} (${semana})</strong><span>Ninguém escalado — loja descoberta</span></li>`);
+      } else if (c === 1 && funcionarios.length > 2) {
+        alertas.push(`<li class="alerta-atencao"><strong>${quando} (${semana})</strong><span>Só 1 pessoa trabalhando</span></li>`);
+      } else if (indefinidosDia > 0 && dia <= diaRef + 6) {
+        alertas.push(`<li class="alerta-atencao"><strong>${quando} (${semana})</strong><span>${indefinidosDia} sem turno definido</span></li>`);
+      }
+    }
+  }
+  const alertasHtml = !funcionarios.length
+    ? '<p class="painel-vazio">Cadastre a equipe para o painel mostrar cobertura e alertas do mês.</p>'
+    : alertas.length
+      ? `<ul class="alertas">${alertas.join('')}</ul>`
+      : '<p class="painel-ok">✓ Nenhum dia crítico nos próximos dias. Cobertura saudável.</p>';
+
+  return `
+  <section class="painel-gestor nao-imprimir" aria-label="Painel do gestor">
+    <div class="gestor-topo">
+      <div class="gestor-saudacao">
+        <p class="gestor-sobretitulo">${saudacao} · ${escaparHtml(dataRef)}</p>
+        <h2>${escaparHtml(empresa.nome)} em números</h2>
+        <p class="gestor-sub">${indefinidosMes
+          ? `${indefinidosMes} ${indefinidosMes === 1 ? 'dia sem turno definido' : 'dias sem turno definido'} em ${MESES[mes - 1]}.`
+          : `Escala de ${MESES[mes - 1]} toda definida.`}</p>
+      </div>
+      <div class="gestor-acoes">
+        <button type="button" class="acao-rapida" data-acao="modelo">Aplicar modelo</button>
+        <button type="button" class="acao-rapida" data-acao="funcionario">+ Funcionário</button>
+        <button type="button" class="acao-rapida acao-whatsapp" data-acao="whatsapp">WhatsApp</button>
+        <button type="button" class="acao-rapida" data-acao="imprimir">Imprimir</button>
+      </div>
+    </div>
+    <div class="kpis">${kpisHtml}</div>
+    <div class="gestor-grade">
+      <div class="gestor-cartao">
+        <h3>${MESES[mes - 1]} · cobertura por dia</h3>
+        <div class="mini-calendario">
+          ${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d) => `<span class="mini-semana">${d}</span>`).join('')}
+          ${vazios}${miniDias}
+        </div>
+        <p class="gestor-legenda"><i class="ponto-cob cobertura-boa"></i> 2+ trabalhando
+          <i class="ponto-cob cobertura-baixa"></i> só 1
+          <i class="ponto-cob cobertura-zero"></i> ninguém</p>
+      </div>
+      <div class="gestor-coluna">
+        <div class="gestor-cartao">
+          <h3>Próximos dias que pedem atenção</h3>
+          ${alertasHtml}
+        </div>
+        <div class="gestor-cartao">
+          <h3>Cobertura do mês</h3>
+          <div class="grafico-cobertura" role="img" aria-label="Gráfico de quantas pessoas trabalham em cada dia de ${MESES[mes - 1]}">${barras}</div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function animarContadores(): void {
+  const chave = `${ano}-${mes}-${funcionarios.length}`;
+  const reduzido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  raiz.querySelectorAll<HTMLElement>('[data-contador]').forEach((el) => {
+    const alvo = Number(el.dataset.contador ?? 0);
+    if (reduzido || painelAnimadoChave === chave) {
+      el.textContent = String(alvo);
+      return;
+    }
+    const inicio = performance.now();
+    const duracao = 750;
+    const passo = (agora: number): void => {
+      const t = Math.min(1, (agora - inicio) / duracao);
+      el.textContent = String(Math.round(alvo * (1 - Math.pow(1 - t, 3))));
+      if (t < 1) requestAnimationFrame(passo);
+    };
+    requestAnimationFrame(passo);
+  });
+  painelAnimadoChave = chave;
+}
+
 function renderApp(): void {
   // Preserva rolagem da página e da grade: tocar numa célula não pode
   // jogar o gerente de volta para o dia 1.
@@ -262,9 +508,7 @@ function renderApp(): void {
     })
     .join('');
 
-  const opcoesAlvo = ['<option value="todos">Equipe toda</option>']
-    .concat(funcionarios.map((f) => `<option value="${f.id}">${escaparHtml(f.nome)}</option>`))
-    .join('');
+  if (selecaoAlvo !== 'todos' && !funcionarios.some((f) => f.id === selecaoAlvo)) selecaoAlvo = 'todos';
 
   raiz.innerHTML = `
   <div class="app">
@@ -294,21 +538,13 @@ function renderApp(): void {
         </div>
       </div>
 
-      <section class="painel nao-imprimir" aria-label="Montar a escala">
-        <div class="painel-linha">
-          <label>Modelo rápido
-            <select id="modelo">
-              ${MODELOS.map((m) => `<option value="${m.id}">${m.nome}</option>`).join('')}
-            </select>
-          </label>
-          <label>Turno base
-            <select id="turno-base">
-              <option value="M">Manhã</option><option value="T">Tarde</option><option value="N">Noite</option>
-            </select>
-          </label>
-          <label>Aplicar em
-            <select id="alvo">${opcoesAlvo}</select>
-          </label>
+      ${painelGestorHtml(cob, ehMesAtual)}
+
+      <section class="painel nao-imprimir" id="painel-montar" aria-label="Montar a escala">
+        <div class="painel-linha painel-dropdowns">
+          ${dropdownHtml('modelo', 'Modelo rápido', selecaoModelo, opcoesModelo())}
+          ${dropdownHtml('turno-base', 'Turno base', selecaoTurno, opcoesTurno())}
+          ${dropdownHtml('alvo', 'Aplicar em', selecaoAlvo, opcoesAlvo())}
           <button class="botao botao-primario" id="aplicar-modelo">Aplicar modelo</button>
           <button class="botao botao-claro" id="copiar-semana">Copiar 1ª semana p/ o mês</button>
         </div>
@@ -327,7 +563,7 @@ function renderApp(): void {
             <p class="legenda"><i class="ponto ponto-m"></i> M manhã <i class="ponto ponto-t"></i> T tarde <i class="ponto ponto-n"></i> N noite <i class="ponto ponto-f"></i> F folga · A linha “Trabalhando” mostra a cobertura de cada dia.</p>`}
       </section>
 
-      <section class="painel nao-imprimir" aria-label="Equipe">
+      <section class="painel nao-imprimir" id="secao-equipe" aria-label="Equipe">
         <h2>${editandoId ? 'Editar funcionário' : 'Adicionar à equipe'}</h2>
         <form id="form-funcionario" class="painel-linha">
           <label>Nome<input name="nome" required maxlength="60" placeholder="Ex.: Maria Silva" /></label>
@@ -371,6 +607,13 @@ function renderApp(): void {
 
   ligarEventosApp();
   atualizarDicaModelo();
+  animarContadores();
+  if (dropdownAberto) {
+    raiz.querySelector<HTMLElement>(`[data-dropdown="${dropdownAberto}"].selecionada`)?.focus();
+  } else if (focoAposRender) {
+    raiz.querySelector<HTMLElement>(focoAposRender)?.focus();
+    focoAposRender = null;
+  }
   const grade = raiz.querySelector('.grade-scroll');
   if (grade && rolagemGrade) grade.scrollLeft = rolagemGrade;
   if (rolagemPagina) window.scrollTo(0, rolagemPagina);
@@ -385,10 +628,9 @@ function $(seletor: string): HTMLElement | null {
 }
 
 function atualizarDicaModelo(): void {
-  const select = $('#modelo') as HTMLSelectElement | null;
   const dica = $('#dica-modelo');
-  if (!select || !dica) return;
-  const modelo = MODELOS.find((m) => m.id === select.value);
+  if (!dica) return;
+  const modelo = MODELOS.find((m) => m.id === selecaoModelo);
   dica.textContent = modelo ? `${modelo.nome}: ${modelo.descricao}. Aplicar substitui o mês inteiro do alvo escolhido.` : '';
 }
 
@@ -425,6 +667,75 @@ async function trocarMes(delta: number): Promise<void> {
   renderApp();
 }
 
+
+function fecharDropdown(devolverFoco = true): void {
+  if (!dropdownAberto) return;
+  const id = dropdownAberto;
+  dropdownAberto = null;
+  if (devolverFoco) focoAposRender = `#botao-${id}`;
+  renderApp();
+}
+
+function ligarDropdowns(): void {
+  raiz.querySelectorAll<HTMLButtonElement>('[data-abrir-dropdown]').forEach((botao) => {
+    botao.addEventListener('click', () => {
+      const id = botao.dataset.abrirDropdown as string;
+      dropdownAberto = dropdownAberto === id ? null : id;
+      if (!dropdownAberto) focoAposRender = `#botao-${id}`;
+      renderApp();
+    });
+    botao.addEventListener('keydown', (evento) => {
+      if (evento.key === 'ArrowDown' || evento.key === 'ArrowUp') {
+        evento.preventDefault();
+        dropdownAberto = botao.dataset.abrirDropdown as string;
+        renderApp();
+      }
+    });
+  });
+  raiz.querySelector('[data-fechar-dropdown]')?.addEventListener('click', () => fecharDropdown());
+  const opcoes = [...raiz.querySelectorAll<HTMLButtonElement>('.dropdown-opcao')];
+  opcoes.forEach((opcao, indice) => {
+    opcao.addEventListener('click', () => {
+      const id = opcao.dataset.dropdown as string;
+      const valor = opcao.dataset.valor as string;
+      if (id === 'modelo') selecaoModelo = valor as Modelo;
+      else if (id === 'turno-base') selecaoTurno = valor as Exclude<Turno, 'F'>;
+      else if (id === 'alvo') selecaoAlvo = valor;
+      fecharDropdown();
+    });
+    opcao.addEventListener('keydown', (evento) => {
+      if (evento.key === 'Escape') { evento.preventDefault(); fecharDropdown(); }
+      else if (evento.key === 'ArrowDown') { evento.preventDefault(); opcoes[Math.min(opcoes.length - 1, indice + 1)]?.focus(); }
+      else if (evento.key === 'ArrowUp') { evento.preventDefault(); opcoes[Math.max(0, indice - 1)]?.focus(); }
+      else if (evento.key === 'Home') { evento.preventDefault(); opcoes[0]?.focus(); }
+      else if (evento.key === 'End') { evento.preventDefault(); opcoes[opcoes.length - 1]?.focus(); }
+      else if (evento.key === 'Tab') { fecharDropdown(false); }
+    });
+  });
+}
+
+function ligarAcoesRapidas(): void {
+  raiz.querySelectorAll<HTMLButtonElement>('[data-acao]').forEach((botao) => {
+    botao.addEventListener('click', () => {
+      const acao = botao.dataset.acao;
+      if (acao === 'modelo') {
+        dropdownAberto = 'modelo';
+        renderApp();
+        $('#painel-montar')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (acao === 'funcionario') {
+        $('#secao-equipe')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const campo = raiz.querySelector<HTMLInputElement>('#form-funcionario input[name=nome]');
+        window.setTimeout(() => campo?.focus({ preventScroll: true }), 450);
+      } else if (acao === 'whatsapp') {
+        const texto = textoWhatsApp(empresa, funcionarios, escalas, ano, mes);
+        window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+      } else if (acao === 'imprimir') {
+        window.print();
+      }
+    });
+  });
+}
+
 function ligarEventosApp(): void {
   $('#sair')?.addEventListener('click', () => {
     void supabase?.auth.signOut().then(() => {
@@ -450,12 +761,13 @@ function ligarEventosApp(): void {
     void carregarMes().then(renderApp);
   });
 
-  $('#modelo')?.addEventListener('change', atualizarDicaModelo);
+  ligarDropdowns();
+  ligarAcoesRapidas();
 
   $('#aplicar-modelo')?.addEventListener('click', () => {
-    const modelo = ($('#modelo') as HTMLSelectElement).value as Modelo;
-    const turno = ($('#turno-base') as HTMLSelectElement).value as Exclude<Turno, 'F'>;
-    const alvo = ($('#alvo') as HTMLSelectElement).value;
+    const modelo = selecaoModelo;
+    const turno = selecaoTurno;
+    const alvo = selecaoAlvo;
     const alvos = alvo === 'todos' ? funcionarios : funcionarios.filter((f) => f.id === alvo);
     if (!alvos.length) return;
     const nomeAlvo = alvo === 'todos' ? 'a equipe toda' : alvos[0].nome;
