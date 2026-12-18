@@ -1,6 +1,7 @@
 import './style.css';
 import { configurado, supabase } from './supabase';
 import { ativarLanding, htmlLanding } from './landing';
+import { marcaHtml } from './logo';
 import {
   MESES,
   MODELOS,
@@ -34,6 +35,7 @@ let escalas = new Map<string, Dias>();
 let ano = hoje.getFullYear();
 let mes = hoje.getMonth() + 1;
 let editandoId: string | null = null;
+let menuFuncId: string | null = null;
 let statusSalvar = '';
 const timersSalvar = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -119,7 +121,7 @@ function renderLogin(mensagem = '', modo: 'entrar' | 'cadastrar' = 'entrar'): vo
   raiz.innerHTML = `
   <main class="tela-simples">
     <div class="cartao-login">
-      <a class="marca" href="#/"><span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0e3b33"/><g fill="#f4efe4"><rect x="12" y="14" width="11" height="11" rx="3"/><rect x="27" y="14" width="11" height="11" rx="3" opacity=".45"/><rect x="42" y="14" width="11" height="11" rx="3"/><rect x="12" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="27" y="29" width="11" height="11" rx="3"/><rect x="42" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="12" y="44" width="11" height="11" rx="3"/></g><rect x="27" y="44" width="26" height="11" rx="3" fill="#e86a2c"/></svg></span>Escala<strong>Pro</strong></a>
+      <a class="marca" href="#/">${marcaHtml()}</a>
       <h1>${modo === 'entrar' ? 'Entrar na sua loja' : 'Criar conta da sua loja'}</h1>
       <p class="login-sub">${modo === 'entrar' ? 'Acesse a escala da sua equipe de qualquer aparelho.' : 'Conta gratuita no piloto. Você monta a primeira escala em minutos.'}</p>
       ${mensagem ? `<p class="aviso" role="alert">${escaparHtml(mensagem)}</p>` : ''}
@@ -194,7 +196,20 @@ async function carregarMes(): Promise<void> {
 // Tela do app
 // ---------------------------------------------------------------------------
 
+// Nome compacto para a coluna fixa no celular: primeiro nome + inicial do
+// último sobrenome ("Ana (exemplo)" vira "Ana"; "Maria Silva" vira "Maria S.").
+function nomeCurto(nome: string): string {
+  const limpo = nome.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  const partes = limpo.split(/\s+/).filter(Boolean);
+  if (partes.length <= 1) return limpo || nome;
+  return `${partes[0]} ${partes[partes.length - 1][0].toUpperCase()}.`;
+}
+
 function renderApp(): void {
+  // Preserva rolagem da página e da grade: tocar numa célula não pode
+  // jogar o gerente de volta para o dia 1.
+  const rolagemPagina = window.scrollY;
+  const rolagemGrade = raiz.querySelector('.grade-scroll')?.scrollLeft ?? 0;
   const total = diasNoMes(ano, mes);
   const dias = Array.from({ length: total }, (_, i) => i + 1);
   const cob = cobertura(funcionarios, escalas, ano, mes);
@@ -221,12 +236,13 @@ function renderApp(): void {
         })
         .join('');
       return `<tr>
-        <th class="col-nome">
-          <span class="nome-func">${escaparHtml(f.nome)}</span>
-          ${f.cargo ? `<small>${escaparHtml(f.cargo)}</small>` : ''}
-          <span class="acoes-func">
-            <button type="button" class="mini-botao" data-editar="${f.id}">Editar</button>
-            <button type="button" class="mini-botao mini-perigo" data-apagar="${f.id}">Apagar</button>
+        <th class="col-nome" title="${escaparHtml(f.nome)}${f.cargo ? ` · ${escaparHtml(f.cargo)}` : ''}">
+          <span class="nome-linha">
+            <span class="nome-textos">
+              <span class="nome-func">${escaparHtml(nomeCurto(f.nome))}</span>
+              ${f.cargo ? `<small>${escaparHtml(f.cargo)}</small>` : ''}
+            </span>
+            <button type="button" class="botao-menu-func nao-imprimir" data-menu-func="${f.id}" aria-label="Opções de ${escaparHtml(f.nome)}" aria-haspopup="dialog">⋯</button>
           </span>
         </th>${celulas}</tr>`;
     })
@@ -253,10 +269,10 @@ function renderApp(): void {
   raiz.innerHTML = `
   <div class="app">
     <header class="app-topo nao-imprimir">
-      <a class="marca" href="#/"><span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0e3b33"/><g fill="#f4efe4"><rect x="12" y="14" width="11" height="11" rx="3"/><rect x="27" y="14" width="11" height="11" rx="3" opacity=".45"/><rect x="42" y="14" width="11" height="11" rx="3"/><rect x="12" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="27" y="29" width="11" height="11" rx="3"/><rect x="42" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="12" y="44" width="11" height="11" rx="3"/></g><rect x="27" y="44" width="26" height="11" rx="3" fill="#e86a2c"/></svg></span>Escala<strong>Pro</strong></a>
+      <a class="marca" href="#/">${marcaHtml()}</a>
       <div class="app-topo-acoes">
         ${repo?.demo
-          ? '<span class="selo selo-demo">Modo demo — dados só neste navegador</span>'
+          ? '<span class="selo selo-demo">Modo demo</span>'
           : `<span class="selo">${escaparHtml(emailLogado)}</span><button class="botao botao-claro botao-pequeno" id="sair">Sair</button>`}
       </div>
     </header>
@@ -340,8 +356,24 @@ function renderApp(): void {
     </main>
   </div>`;
 
+  const funcMenu = funcionarios.find((f) => f.id === menuFuncId);
+  if (funcMenu) {
+    raiz.insertAdjacentHTML('beforeend', `
+    <div class="menu-fundo nao-imprimir" id="menu-fundo">
+      <div class="menu-folha" role="dialog" aria-modal="true" aria-label="Opções de ${escaparHtml(funcMenu.nome)}">
+        <p class="menu-titulo">${escaparHtml(funcMenu.nome)}${funcMenu.cargo ? `<small>${escaparHtml(funcMenu.cargo)}</small>` : ''}</p>
+        <button type="button" class="botao botao-claro botao-largo" data-editar="${funcMenu.id}">Editar funcionário</button>
+        <button type="button" class="botao botao-perigo botao-largo" data-apagar="${funcMenu.id}">Apagar funcionário</button>
+        <button type="button" class="botao botao-largo menu-cancelar" id="menu-cancelar">Cancelar</button>
+      </div>
+    </div>`);
+  }
+
   ligarEventosApp();
   atualizarDicaModelo();
+  const grade = raiz.querySelector('.grade-scroll');
+  if (grade && rolagemGrade) grade.scrollLeft = rolagemGrade;
+  if (rolagemPagina) window.scrollTo(0, rolagemPagina);
 }
 
 // ---------------------------------------------------------------------------
@@ -461,10 +493,23 @@ function ligarEventosApp(): void {
     renderApp();
   });
 
+  raiz.querySelectorAll<HTMLButtonElement>('[data-menu-func]').forEach((botao) => {
+    botao.addEventListener('click', () => {
+      menuFuncId = botao.dataset.menuFunc ?? null;
+      renderApp();
+    });
+  });
+  const fecharMenu = (): void => { menuFuncId = null; renderApp(); };
+  $('#menu-cancelar')?.addEventListener('click', fecharMenu);
+  $('#menu-fundo')?.addEventListener('click', (evento) => {
+    if (evento.target === evento.currentTarget) fecharMenu();
+  });
+
   raiz.querySelectorAll<HTMLButtonElement>('[data-editar]').forEach((botao) => {
     botao.addEventListener('click', () => {
       const f = funcionarios.find((x) => x.id === botao.dataset.editar);
       if (!f) return;
+      menuFuncId = null;
       editandoId = f.id;
       renderApp();
       const form = $('#form-funcionario') as HTMLFormElement | null;
@@ -481,6 +526,7 @@ function ligarEventosApp(): void {
       const f = funcionarios.find((x) => x.id === botao.dataset.apagar);
       if (!f || !repo) return;
       if (!window.confirm(`Apagar ${f.nome} e toda a escala dele(a)? Não dá para desfazer.`)) return;
+      menuFuncId = null;
       void repo.apagarFuncionario(f.id).then(async () => {
         if (editandoId === f.id) editandoId = null;
         await carregarMes();

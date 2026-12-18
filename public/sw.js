@@ -2,7 +2,7 @@
    Rede primeiro: o usuário sempre recebe a versão nova quando há conexão.
    O cache só entra como reserva offline, e apenas para arquivos do próprio site.
    Chamadas ao Supabase (outra origem) nunca são cacheadas. */
-const CACHE = 'escala-pro-v3-landing-visual';
+const CACHE = 'escala-pro-v4-logo-grade-mobile';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

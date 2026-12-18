@@ -3,6 +3,8 @@
 // do mês corrente, contadores e animações de entrada. Sem depoimento ou
 // cliente inventado: só dor, funcionamento, recursos, preço e FAQ.
 
+import { marcaHtml } from './logo';
+
 const MESES = [
   'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
   'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
@@ -94,24 +96,24 @@ export function htmlLanding(): string {
   return `
   <div class="landing">
     <header class="topo">
-      <a class="marca" href="#/">
-        <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0e3b33"/><g fill="#f4efe4"><rect x="12" y="14" width="11" height="11" rx="3"/><rect x="27" y="14" width="11" height="11" rx="3" opacity=".45"/><rect x="42" y="14" width="11" height="11" rx="3"/><rect x="12" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="27" y="29" width="11" height="11" rx="3"/><rect x="42" y="29" width="11" height="11" rx="3" opacity=".45"/><rect x="12" y="44" width="11" height="11" rx="3"/></g><rect x="27" y="44" width="26" height="11" rx="3" fill="#e86a2c"/></svg></span>
-        Escala<strong>Pro</strong>
-      </a>
-      <nav class="topo-nav">
+      <a class="marca" href="#/" aria-label="EscalaPro — página inicial">${marcaHtml()}</a>
+      <nav class="topo-nav" aria-label="Seções da página">
         <a href="#como-funciona">Como funciona</a>
         <a href="#recursos">Recursos</a>
         <a href="#preco">Preço</a>
         <a href="#faq">Dúvidas</a>
       </nav>
-      <a class="botao botao-primario botao-pequeno" href="#/app">Começar grátis</a>
+      <div class="topo-acoes">
+        <a class="topo-entrar" href="#/app">Entrar</a>
+        <a class="botao botao-primario botao-pequeno" href="#/app">Começar grátis</a>
+      </div>
     </header>
 
     <main>
       <section class="hero">
         <div class="hero-texto" data-reveal>
           <p class="sobretitulo">Para lojas, restaurantes, farmácias e mercados</p>
-          <h1>A escala da equipe pronta em minutos — sem papel, sem erro de folga.</h1>
+          <h1>A escala da equipe pronta em minutos — sem papel e sem domingo descoberto.</h1>
           <p class="hero-sub">Você monta o mês inteiro tocando na grade, confere folgas e domingos de relance e manda o texto pronto para o grupo do WhatsApp. Chega de refazer a escala no Excel toda vez que alguém troca de turno.</p>
           <div class="hero-acoes">
             <a class="botao botao-primario" href="#/app">Começar grátis no piloto</a>
@@ -127,7 +129,7 @@ export function htmlLanding(): string {
           ${calendarioAnimado()}
           <div class="hero-toast" aria-hidden="true">
             <span class="toast-icone">✓</span>
-            <span><strong>Escala enviada</strong><small>grupo da equipe no WhatsApp</small></span>
+            <span><strong>Escala pronta</strong><small>texto pronto para o grupo da equipe</small></span>
           </div>
         </div>
       </section>
@@ -147,7 +149,7 @@ export function htmlLanding(): string {
         </div>
         <div class="contador" data-reveal style="--d:240ms">
           <strong><span data-contar="1">0</span> toque</strong>
-          <span>para enviar a escala no WhatsApp</span>
+          <span>para abrir o WhatsApp com o texto pronto</span>
         </div>
         <p class="contadores-nota">*Estimativa para uma equipe de cerca de 10 pessoas, comparando montar e refazer a escala no papel/planilha com aplicar um modelo e ajustar tocando na grade.</p>
       </section>
@@ -173,7 +175,7 @@ export function htmlLanding(): string {
 
       <section class="secao antes-depois">
         <p class="sobretitulo" data-reveal>Antes × depois</p>
-        <h2 data-reveal>Do papel riscado à grade que se confere sozinha.</h2>
+        <h2 data-reveal>Do papel riscado à grade que mostra o problema antes dele acontecer.</h2>
         <div class="comparacao">
           <article class="comparacao-card comparacao-papel" data-reveal>
             <h3><span class="comparacao-rotulo rotulo-papel">No papel</span></h3>
@@ -208,14 +210,14 @@ export function htmlLanding(): string {
               <span class="passo-numero">2</span>
               <div>
                 <h3>Aplique um modelo e ajuste tocando</h3>
-                <p>6x1, 5x2, 12x36 ou comercial preenchem o mês inteiro com as folgas desencontradas. Depois é só tocar na célula para trocar manhã, tarde, noite ou folga.</p>
+                <p>6x1, 5x2, 12x36 ou comercial preenchem o mês inteiro — no 6x1 e no 12x36 as folgas já saem desencontradas entre a equipe. Depois é só tocar na célula para trocar manhã, tarde, noite ou folga.</p>
               </div>
             </li>
             <li data-reveal style="--d:220ms">
               <span class="passo-numero">3</span>
               <div>
                 <h3>Confira e envie no WhatsApp</h3>
-                <p>O resumo mostra dias trabalhados, folgas, domingos e horas estimadas por pessoa. Um toque gera o texto formatado para o grupo — ou imprima e cole no mural.</p>
+                <p>O resumo mostra dias trabalhados, folgas, domingos e horas estimadas por pessoa. Um toque abre o WhatsApp com o texto formatado para o grupo — ou imprima e cole no mural.</p>
               </div>
             </li>
           </ol>
@@ -231,7 +233,7 @@ export function htmlLanding(): string {
         <h2 data-reveal>Feito para quem gerencia no balcão, não no escritório.</h2>
         <div class="grade-cards grade-recursos">
           <article class="card" data-reveal><h3>Grade mensal tocável</h3><p>Funcionário × dia, com manhã, tarde, noite e folga em cores. No celular, a coluna de nomes fica fixa enquanto você rola os dias.</p></article>
-          <article class="card" data-reveal style="--d:70ms"><h3>Modelos rápidos</h3><p>6x1, 5x2, 12x36 e comercial aplicados na equipe toda ou em uma pessoa, já desencontrando as folgas.</p></article>
+          <article class="card" data-reveal style="--d:70ms"><h3>Modelos rápidos</h3><p>6x1, 5x2, 12x36 e comercial aplicados na equipe toda ou em uma pessoa. No 6x1 e no 12x36, as folgas saem desencontradas automaticamente.</p></article>
           <article class="card" data-reveal style="--d:140ms"><h3>Copiar a semana</h3><p>Montou a primeira semana do seu jeito? Repita o padrão para o resto do mês com um toque.</p></article>
           <article class="card" data-reveal><h3>Resumo por funcionário</h3><p>Dias trabalhados, folgas, domingos trabalhados e horas estimadas — para ninguém passar do ponto sem você ver.</p></article>
           <article class="card" data-reveal style="--d:70ms"><h3>Cobertura por dia</h3><p>A linha de cobertura mostra quantas pessoas trabalham em cada dia. Domingo com zero gente aparece antes de virar problema.</p></article>
@@ -249,7 +251,7 @@ export function htmlLanding(): string {
             <li>Modelos 6x1, 5x2, 12x36 e comercial</li>
             <li>Envio para WhatsApp e impressão/PDF</li>
             <li>Funciona no celular, sem instalar nada (dá para fixar na tela inicial)</li>
-            <li>Sem fidelidade: cancele quando quiser</li>
+            <li>Sem fidelidade quando o plano pago começar</li>
           </ul>
           <a class="botao botao-primario botao-largo" href="#/app">Começar grátis no piloto</a>
           <p class="preco-nota">Estamos abrindo o piloto com as primeiras lojas: você usa grátis, monta a escala real da sua equipe e conta o que faltou. O preço de R$ 39,90/mês vale depois do piloto.</p>
@@ -265,7 +267,7 @@ export function htmlLanding(): string {
         </details>
         <details data-reveal>
           <summary>Serve para escala 12x36 e 6x1?</summary>
-          <p>Sim. Os modelos 6x1, 5x2, 12x36 e comercial já vêm prontos e desencontram as folgas da equipe. Qualquer dia pode ser ajustado tocando na célula.</p>
+          <p>Sim. Os modelos 6x1, 5x2, 12x36 e comercial já vêm prontos; no 6x1 e no 12x36 as folgas são desencontradas entre a equipe, e no 5x2/comercial a folga cai no fim de semana. Qualquer dia pode ser ajustado tocando na célula.</p>
         </details>
         <details data-reveal>
           <summary>Como a equipe recebe a escala?</summary>
@@ -293,7 +295,7 @@ export function htmlLanding(): string {
     </main>
 
     <footer class="rodape">
-      <span class="marca marca-rodape">Escala<strong>Pro</strong></span>
+      <span class="marca marca-rodape">${marcaHtml()}</span>
       <p>Um produto Cora DevOps · Ferramenta de planejamento de escala — não substitui controle de ponto nem orientação trabalhista. Fotos ilustrativas geradas por IA.</p>
     </footer>
   </div>`;

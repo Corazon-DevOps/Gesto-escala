@@ -20,8 +20,8 @@ primeiras lojas). Um produto **Cora DevOps**.
   navegador, com aviso na tela
 - Funcionários: adicionar, editar e apagar (nome + cargo)
 - Grade mensal funcionário × dia; toque alterna M → T → N → Folga → vazio
-- Modelos rápidos 6x1, 5x2, 12x36 e comercial (equipe toda ou uma pessoa,
-  folgas desencontradas automaticamente)
+- Modelos rápidos 6x1, 5x2, 12x36 e comercial (equipe toda ou uma pessoa;
+  no 6x1 e no 12x36 as folgas saem desencontradas automaticamente)
 - Copiar a 1ª semana para o resto do mês
 - Resumo por funcionário: dias trabalhados, folgas, domingos trabalhados,
   horas estimadas (M/T = 8h, N = 12h) e dias sem definir
@@ -96,6 +96,7 @@ index.html                  meta/SEO + entrada
 public/                     favicon.svg, manifest.webmanifest, sw.js
 src/main.ts                 roteamento (#/ landing, #/app app), telas e eventos
 src/landing.ts              landing de venda
+src/logo.ts                 marca vetorial (símbolo + wordmark)
 src/escala.ts               domínio: turnos, modelos, resumo, texto do WhatsApp
 src/dados.ts                repositórios: demo (localStorage) e Supabase
 src/supabase.ts             cliente Supabase (sem navigator.locks)
